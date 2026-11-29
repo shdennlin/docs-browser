@@ -170,6 +170,17 @@ CSV
 { printf 'c1'; for c in $(seq 2 16); do printf ',column %s' "$c"; done; echo
   for r in $(seq 1 40); do printf '%s' "$r"; for c in $(seq 2 16); do printf ',%s' $((r * c)); done; echo; done
 } > docs/wide.csv
+# A page that reads a data file next to it (PRD 7.4): refused until the user allows that file.
+cat > docs/ask.html <<'HTML'
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ask</title></head>
+<body><pre id="out">pending</pre><script src="./ask.js"></script></body></html>
+HTML
+cat > docs/ask.js <<'JS'
+fetch('./table.csv').then(function (r) { return r.ok ? r.text() : 'DENIED'; })
+  .catch(function () { return 'DENIED'; })
+  .then(function (t) { document.getElementById('out').textContent = t.split('\n')[0]; document.title = 'ASK-' + (t === 'DENIED' ? 'DENIED' : 'LOADED'); });
+JS
 cat > docs/code.md <<'MD'
 # Code sample
 

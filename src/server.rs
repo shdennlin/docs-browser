@@ -1,6 +1,6 @@
 //! HTTP layer (PRD 11 and 12): routes, status codes, headers, Host/Origin validation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io;
 use std::net::SocketAddr;
@@ -15,7 +15,7 @@ use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use futures_util::{stream, Stream, StreamExt};
 use rust_embed::RustEmbed;
@@ -77,7 +77,15 @@ pub struct AppState {
     pub verbose: AtomicBool,
     /// Allowed `Host` header values (lower case) when bound to a loopback address; `None` otherwise.
     allowed_hosts: Option<Vec<String>>,
+    /// Data files (canonical paths relative to the root) the user allowed for `/files/*`. In memory only,
+    /// so it is empty again after a restart (PRD 7.4).
+    allowed_data: RwLock<HashSet<String>>,
+    /// Data files a page asked for and was refused, newest last, waiting for the user's answer.
+    denied_data: RwLock<Vec<String>>,
 }
+
+/// How many refused data files wait for an answer; the oldest is dropped past this.
+const MAX_PENDING_DENIALS: usize = 20;
 
 impl AppState {
     /// Builds the state: scans the tree once and derives the Host allowlist from the bound address.
@@ -102,7 +110,45 @@ impl AppState {
             shutdown: watch::channel(false).0,
             verbose: AtomicBool::new(false),
             allowed_hosts,
+            allowed_data: RwLock::new(HashSet::new()),
+            denied_data: RwLock::new(Vec::new()),
         })
+    }
+
+    /// Whether the user allowed this data file (canonical relative path).
+    pub fn is_data_allowed(&self, rel: &str) -> bool {
+        self.allowed_data.read().map(|s| s.contains(rel)).unwrap_or(false)
+    }
+
+    /// Remembers a refused data file and tells the viewer. A path already waiting is not announced again.
+    pub fn record_denial(&self, rel: &str) {
+        let Ok(mut list) = self.denied_data.write() else { return };
+        if list.iter().any(|p| p == rel) {
+            return;
+        }
+        if list.len() >= MAX_PENDING_DENIALS {
+            list.remove(0);
+        }
+        list.push(rel.to_string());
+        drop(list);
+        self.send_event(LiveEvent::Denied { path: rel.to_string() });
+    }
+
+    /// The files waiting for an answer.
+    pub fn pending_denials(&self) -> Vec<String> {
+        self.denied_data.read().map(|l| l.clone()).unwrap_or_default()
+    }
+
+    /// Allows a file that is waiting for an answer; any other path is refused (false).
+    pub fn allow_pending(&self, rel: &str) -> bool {
+        let Ok(mut list) = self.denied_data.write() else { return false };
+        let Some(i) = list.iter().position(|p| p == rel) else { return false };
+        list.remove(i);
+        drop(list);
+        if let Ok(mut allowed) = self.allowed_data.write() {
+            allowed.insert(rel.to_string());
+        }
+        true
     }
 
     /// Broadcasts a live event; having no subscriber is not an error.
@@ -213,6 +259,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/search", get(api_search))
         .route("/api/version", get(api_version))
         .route("/api/info", get(api_info))
+        .route("/api/denied", get(api_denied))
+        .route("/api/allow", post(api_allow))
         .route("/files/{*path}", get(files))
         .fallback(fallback)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
@@ -412,6 +460,32 @@ async fn api_info(
     }
 }
 
+/// The data files pages asked for and were refused (PRD 7.4), as `{"paths": [...]}`.
+async fn api_denied(State(state): State<Arc<AppState>>) -> Response {
+    Json(serde_json::json!({ "paths": state.pending_denials() })).into_response()
+}
+
+/// `POST /api/allow?path=<rel>`: allow one refused data file until the server stops. Only a path that is
+/// waiting in the denied list is accepted. The guard already refuses a cross-origin or sandboxed caller.
+async fn api_allow(
+    State(state): State<Arc<AppState>>,
+    method: Method,
+    uri: Uri,
+    query: Result<Query<HashMap<String, String>>, QueryRejection>,
+) -> Response {
+    let Some(input) = query.ok().and_then(|Query(p)| p.get("path").cloned()) else {
+        log_denied("missing-param", &method, &uri.to_string());
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if state.allow_pending(&input) {
+        crate::elog!("allowed: {}", escape_log(&input));
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        log_denied("not-pending", &method, &uri.to_string());
+        StatusCode::NOT_FOUND.into_response()
+    }
+}
+
 async fn api_file(
     State(state): State<Arc<AppState>>,
     method: Method,
@@ -476,6 +550,21 @@ async fn files(
     };
     let resolved = match state.resolver.resolve(&input, Endpoint::Files) {
         Ok(r) => r,
+        Err(Denied::NotWhitelisted) if crate::resolve::has_extension(std::path::Path::new(&input), crate::resolve::PREVIEW_TEXT_EXTENSIONS) => {
+            // A data file: served only if the user allowed it; otherwise the viewer is told to ask.
+            match state.resolver.resolve(&input, Endpoint::Data) {
+                Ok(r) if state.is_data_allowed(&r.canonical_rel) => r,
+                Ok(r) => {
+                    state.record_denial(&r.canonical_rel);
+                    log_denied("not-whitelisted", &method, &uri.to_string());
+                    return StatusCode::NOT_FOUND.into_response();
+                }
+                Err(d) => {
+                    log_denied(d.reason(), &method, &uri.to_string());
+                    return denied_status(&d).into_response();
+                }
+            }
+        }
         Err(d) => {
             log_denied(d.reason(), &method, &uri.to_string());
             return denied_status(&d).into_response();
@@ -583,6 +672,9 @@ pub fn content_type_for(ext: &str) -> &'static str {
         "webp" => "image/webp",
         "avif" => "image/avif",
         "pdf" => "application/pdf",
+        "csv" => "text/csv; charset=utf-8",
+        "json" => "application/json",
+        "yaml" | "yml" => "text/yaml; charset=utf-8",
         "ico" => "image/x-icon",
         "bmp" => "image/bmp",
         "woff" => "font/woff",
@@ -641,6 +733,37 @@ mod tests {
         assert_eq!(u("[::]:4112"), "http://[::1]:4112/");
         assert_eq!(u("[::1]:80"), "http://[::1]:80/");
         assert_eq!(u("192.168.1.5:9000"), "http://192.168.1.5:9000/");
+    }
+
+    /// UT-34: a refused data file waits for an answer, is announced once, and is allowed only if it is
+    /// waiting; the pending list is bounded.
+    #[test]
+    fn ut_34_allow_applies_only_to_a_pending_data_file_and_is_bounded() {
+        let dir = crate::testutil::TestDir::new("ut34");
+        dir.write("a.md", "# a");
+        let resolver = Resolver::new(&dir.path, false).unwrap();
+        let state = AppState::new(resolver, "127.0.0.1:4747".parse().unwrap());
+        let mut rx = state.events.subscribe();
+
+        assert!(!state.allow_pending("data/a.csv"), "a path nobody asked for is refused");
+        state.record_denial("data/a.csv");
+        state.record_denial("data/a.csv");
+        assert_eq!(state.pending_denials(), vec!["data/a.csv".to_string()]);
+        assert_eq!(rx.try_recv().unwrap(), LiveEvent::Denied { path: "data/a.csv".into() });
+        assert!(rx.try_recv().is_err(), "the same file is announced once");
+
+        assert!(!state.is_data_allowed("data/a.csv"));
+        assert!(state.allow_pending("data/a.csv"));
+        assert!(state.is_data_allowed("data/a.csv"));
+        assert!(state.pending_denials().is_empty());
+        assert!(!state.allow_pending("data/a.csv"), "an answered request cannot be answered twice");
+
+        for i in 0..(MAX_PENDING_DENIALS + 5) {
+            state.record_denial(&format!("d/{i}.csv"));
+        }
+        let pending = state.pending_denials();
+        assert_eq!(pending.len(), MAX_PENDING_DENIALS);
+        assert_eq!(pending[0], "d/5.csv");
     }
 
     #[test]

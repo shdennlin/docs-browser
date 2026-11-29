@@ -57,6 +57,9 @@ pub enum Endpoint {
     ApiFile,
     /// `/api/file` for previews: Markdown, plus the text previews (JSON and YAML).
     ApiText,
+    /// `/files/*` for a data file (JSON, YAML, CSV) the user allowed for this run (PRD 7.4). Every check
+    /// of `Files` applies except the extension whitelist, which is swapped for the text-preview types.
+    Data,
 }
 
 /// Why a path was refused. Every variant is a 404 on the wire except `UnsupportedType` (415).
@@ -258,6 +261,13 @@ impl Resolver {
                     return Err(Denied::UnsupportedType);
                 }
             }
+            Endpoint::Data => {
+                if !has_extension(&listed, PREVIEW_TEXT_EXTENSIONS)
+                    || !has_extension(&target, PREVIEW_TEXT_EXTENSIONS)
+                {
+                    return Err(Denied::NotWhitelisted);
+                }
+            }
             Endpoint::ApiFile => {
                 if !has_extension(&listed, MARKDOWN_EXTENSIONS)
                     || !has_extension(&target, MARKDOWN_EXTENSIONS)
@@ -402,6 +412,27 @@ mod tests {
         assert!(has_extension(Path::new("a.csv"), LISTED_EXTENSIONS));
         assert!(has_extension(Path::new("a.pdf"), SERVED_EXTENSIONS));
         assert!(!has_extension(Path::new("a.pdf"), MARKDOWN_EXTENSIONS));
+    }
+
+    /// UT-33: `Endpoint::Data` keeps every `Files` check (root, hidden, symlink) and swaps the extension
+    /// whitelist for the text-preview types, so only JSON, YAML and CSV can be allowed.
+    #[test]
+    fn ut_33_data_endpoint_accepts_text_previews_only_inside_the_usual_checks() {
+        let outer = TestDir::new("ut33");
+        outer.write("site/data/a.csv", "a,b");
+        outer.write("site/data/a.json", "{}");
+        outer.write("site/notes.md", "# n");
+        outer.write("site/.hidden/h.csv", "x");
+        outer.write("outside.csv", "x");
+        std::os::unix::fs::symlink(outer.path.join("outside.csv"), outer.path.join("site/link.csv")).unwrap();
+        let r = Resolver::new(&outer.path.join("site"), false).unwrap();
+        assert_eq!(r.resolve("data/a.csv", Endpoint::Data).unwrap().canonical_rel, "data/a.csv");
+        assert!(r.resolve("data/a.json", Endpoint::Data).is_ok());
+        assert_eq!(r.resolve("notes.md", Endpoint::Data), Err(Denied::NotWhitelisted));
+        assert_eq!(r.resolve(".hidden/h.csv", Endpoint::Data), Err(Denied::NotVisible));
+        assert_eq!(r.resolve("link.csv", Endpoint::Data), Err(Denied::OutsideRoot));
+        assert_eq!(r.resolve("data/missing.csv", Endpoint::Data), Err(Denied::NotFound));
+        assert_eq!(r.resolve("../outside.csv", Endpoint::Data), Err(Denied::Traversal("parent-dir")));
     }
 
     #[test]

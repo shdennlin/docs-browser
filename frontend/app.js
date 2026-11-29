@@ -1150,6 +1150,49 @@
     }, wait);
   }
 
+  // A page asked for a data file the whitelist refuses: offer to allow that one file until the server
+  // stops (PRD 7.4). The names are written with textContent: the page chooses them.
+  function showAllowPrompt(path) {
+    var box = $('#allow-prompts');
+    if (!box || !path) return;
+    var existing = box.children;
+    for (var i = 0; i < existing.length; i++) if (existing[i].getAttribute('data-path') === path) return;
+    var row = document.createElement('div');
+    row.className = 'allow-prompt';
+    row.setAttribute('role', 'status');
+    row.setAttribute('data-path', path);
+    var text = document.createElement('span');
+    text.className = 'allow-text';
+    text.textContent = (state.current ? state.current : 'A page') + ' wants to read ' + path + '.';
+    var allow = document.createElement('button');
+    allow.type = 'button';
+    allow.className = 'allow-yes';
+    allow.textContent = 'Allow this file';
+    var ignore = document.createElement('button');
+    ignore.type = 'button';
+    ignore.className = 'allow-no';
+    ignore.textContent = 'Ignore';
+    ignore.addEventListener('click', function () { row.remove(); });
+    allow.addEventListener('click', function () {
+      allow.disabled = true;
+      fetch('/api/allow?path=' + encodeURIComponent(path), { method: 'POST' }).then(function (r) {
+        if (!r.ok) throw new Error('refused');
+        row.remove();
+        reloadHtml();
+      }).catch(function () { text.textContent = 'Could not allow ' + path + '.'; allow.disabled = false; });
+    });
+    row.appendChild(text);
+    row.appendChild(allow);
+    row.appendChild(ignore);
+    box.appendChild(row);
+  }
+
+  function loadPendingDenials() {
+    return fetch('/api/denied').then(function (r) { return r.ok ? r.json() : { paths: [] }; })
+      .then(function (d) { (d.paths || []).forEach(showAllowPrompt); })
+      .catch(function () { /* the next event announces it */ });
+  }
+
   function reloadHtml() {
     var frame = els.preview.querySelector('iframe.html-frame');
     if (frame) frame.src = frame.src;
@@ -1189,6 +1232,7 @@
           }
         }).catch(function () { /* the next event retries */ });
         break;
+      case 'denied': showAllowPrompt(ev.path); break;
       case 'resync': resync(); break;
       case 'unavailable': statusBanner('Live reload unavailable'); break;
       case 'bye': statusBanner('Server stopped'); break;
@@ -1697,6 +1741,7 @@
 
   // ------------------------------------------------------------ start
   (async function start() {
+    loadPendingDenials();
     connectLive(); // before the first fetch: nothing that changes from here on can be missed
     await versionReady; // the root key must be known before the saved folders are restored
     try {
