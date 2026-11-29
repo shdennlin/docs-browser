@@ -1163,7 +1163,7 @@
     row.setAttribute('data-path', path);
     var text = document.createElement('span');
     text.className = 'allow-text';
-    text.textContent = (state.current ? state.current : 'A page') + ' wants to read ' + path + '.';
+    text.textContent = 'A page in a preview asked to read ' + path + '.' + (state.current ? ' Open now: ' + state.current + '.' : '');
     var allow = document.createElement('button');
     allow.type = 'button';
     allow.className = 'allow-yes';
