@@ -982,7 +982,10 @@ checks['AC-106'] = async (cdp) => {
 };
 
 // ---- AC-107: a page that asks for a data file the whitelist refuses gets a prompt; Allow opens that one file
-// (and no other) until the server stops (PRD 7.4). Needs a server that has not allowed docs/table.csv yet.
+// (and no other) until the server stops (PRD 7.4). The prompt comes from the page's own fetch inside the
+// sandboxed iframe (Origin: null); the top-level fetches below send no Origin and must raise no prompt
+// (docs/data.json is requested that way, so it must not be allowed afterwards). Needs a server that has not
+// allowed docs/table.csv yet.
 checks['AC-107'] = async (cdp) => {
   const p = await openPage(cdp, null);
   try {
@@ -993,15 +996,17 @@ checks['AC-107'] = async (cdp) => {
     const text = await q("document.querySelector('#allow-prompts .allow-text').textContent");
     const before = await status('docs/table.csv');
     const otherBefore = await status('docs/data.json');
+    const promptsBefore = await q("document.querySelectorAll('#allow-prompts .allow-prompt').length");
     await q("document.querySelector('#allow-prompts .allow-yes').click(); true");
     await waitFor(() => p.ev("!document.querySelector('#allow-prompts .allow-prompt')"), 8000, 100);
     const after = await status('docs/table.csv');
     const body = await q("fetch('/files/docs/table.csv').then(function (r) { return r.text() })");
     const otherAfter = await status('docs/data.json');
-    const notPending = await q("fetch('/api/allow?path=docs/config.yaml', { method: 'POST' }).then(function (r) { return r.status })");
-    const ok = text.includes('docs/table.csv') && before === 404 && otherBefore === 404 && after === 200
+    const notPending = await q("fetch('/api/allow?path=docs/data.json', { method: 'POST' }).then(function (r) { return r.status })");
+    const prompts = await q("document.querySelectorAll('#allow-prompts .allow-prompt').length");
+    const ok = text.includes('docs/table.csv') && promptsBefore === 1 && prompts === 0 && before === 404 && otherBefore === 404 && after === 200
       && body.startsWith('name,qty') && otherAfter === 404 && notPending === 404;
-    return [ok, JSON.stringify({ text, before, otherBefore, after, otherAfter, notPending })];
+    return [ok, JSON.stringify({ text, promptsBefore, prompts, before, otherBefore, after, otherAfter, notPending })];
   } finally { await p.close(); }
 };
 

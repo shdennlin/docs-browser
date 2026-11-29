@@ -1062,6 +1062,28 @@ def ac_96(ctx):
                 f"svg not listed={svg_hidden}; api/file pdf={api_pdf}")
 
 
+@ac("AC-108")
+def ac_108(ctx):
+    """A refused data file raises a prompt only for a request with `Origin: null` (a sandboxed page's fetch);
+    an image or a link (no Origin) is refused quietly. Allowing needs a same-origin caller (PRD 7.4)."""
+    def pending(port):
+        return json.loads(get(port, "/api/denied")[2])["paths"]
+    with Server(ctx["bin"], FIXTURE_SITE, 4110):
+        plain = get(4110, "/files/docs/table.csv")[0]
+        after_plain = pending(4110)
+        sandboxed = get(4110, "/files/docs/table.csv", headers={"Origin": "null"})[0]
+        after_null = pending(4110)
+        allow_null = get(4110, "/api/allow?path=docs/table.csv", headers={"Origin": "null"}, method="POST")[0]
+        still_refused = get(4110, "/files/docs/table.csv")[0]
+        allow = get(4110, "/api/allow?path=docs/table.csv", method="POST")[0]
+        served = get(4110, "/files/docs/table.csv")
+    ok = (plain == 404 and after_plain == [] and sandboxed == 404 and after_null == ["docs/table.csv"]
+          and allow_null == 403 and still_refused == 404 and allow == 204
+          and served[0] == 200 and served[1].get("content-type", "").startswith("text/csv"))
+    return ok, (f"no Origin={plain} pending={after_plain}; Origin null={sandboxed} pending={after_null}; "
+                f"allow with Origin null={allow_null}; allow={allow}; then {served[0]} {served[1].get('content-type')}")
+
+
 @ac("AC-97")
 def ac_97(ctx):
     """JSON and YAML are listed and previewed through /api/file (text/plain, same cap as Markdown) but are not

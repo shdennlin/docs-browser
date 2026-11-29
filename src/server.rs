@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json, Response};
@@ -538,9 +538,17 @@ async fn api_file(
     ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], bytes).into_response()
 }
 
+/// Whether a request comes from a sandboxed page: browsers send the exact value `null` as the `Origin` of
+/// a `fetch` made by an opaque-origin document (measured: Chromium). An image, a script tag or a link has
+/// no `Origin`, so it cannot make the viewer ask the user about a file (PRD 7.4).
+fn from_sandboxed_page(headers: &HeaderMap) -> bool {
+    headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) == Some("null")
+}
+
 async fn files(
     State(state): State<Arc<AppState>>,
     method: Method,
+    headers: HeaderMap,
     uri: Uri,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
@@ -555,7 +563,9 @@ async fn files(
             match state.resolver.resolve(&input, Endpoint::Data) {
                 Ok(r) if state.is_data_allowed(&r.canonical_rel) => r,
                 Ok(r) => {
-                    state.record_denial(&r.canonical_rel);
+                    if from_sandboxed_page(&headers) {
+                        state.record_denial(&r.canonical_rel);
+                    }
                     log_denied("not-whitelisted", &method, &uri.to_string());
                     return StatusCode::NOT_FOUND.into_response();
                 }
@@ -764,6 +774,23 @@ mod tests {
         let pending = state.pending_denials();
         assert_eq!(pending.len(), MAX_PENDING_DENIALS);
         assert_eq!(pending[0], "d/5.csv");
+    }
+
+    /// UT-35: only the exact `Origin: null` of a sandboxed page counts; no `Origin`, or any other, does not.
+    #[test]
+    fn ut_35_only_origin_null_marks_a_sandboxed_page() {
+        let with = |v: Option<&str>| {
+            let mut h = HeaderMap::new();
+            if let Some(v) = v {
+                h.insert(header::ORIGIN, HeaderValue::from_str(v).unwrap());
+            }
+            from_sandboxed_page(&h)
+        };
+        assert!(with(Some("null")));
+        assert!(!with(None));
+        assert!(!with(Some("http://evil.example")));
+        assert!(!with(Some("NULL")));
+        assert!(!with(Some("http://127.0.0.1:4747")));
     }
 
     #[test]
