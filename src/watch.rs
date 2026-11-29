@@ -28,6 +28,8 @@ pub enum LiveEvent {
     Changed { path: String },
     Removed { path: String },
     Tree,
+    /// A page asked for a data file the whitelist refuses; the viewer may offer to allow it (PRD 7.4).
+    Denied { path: String },
     Resync,
     Unavailable,
     Bye,

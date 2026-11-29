@@ -981,6 +981,30 @@ checks['AC-106'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-107: a page that asks for a data file the whitelist refuses gets a prompt; Allow opens that one file
+// (and no other) until the server stops (PRD 7.4). Needs a server that has not allowed docs/table.csv yet.
+checks['AC-107'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    const status = (path) => q(`fetch('/files/${path}').then(function (r) { return r.status })`);
+    await p.goto('/?file=docs/ask.html'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#allow-prompts .allow-prompt')"), 8000, 100);
+    const text = await q("document.querySelector('#allow-prompts .allow-text').textContent");
+    const before = await status('docs/table.csv');
+    const otherBefore = await status('docs/data.json');
+    await q("document.querySelector('#allow-prompts .allow-yes').click(); true");
+    await waitFor(() => p.ev("!document.querySelector('#allow-prompts .allow-prompt')"), 8000, 100);
+    const after = await status('docs/table.csv');
+    const body = await q("fetch('/files/docs/table.csv').then(function (r) { return r.text() })");
+    const otherAfter = await status('docs/data.json');
+    const notPending = await q("fetch('/api/allow?path=docs/config.yaml', { method: 'POST' }).then(function (r) { return r.status })");
+    const ok = text.includes('docs/table.csv') && before === 404 && otherBefore === 404 && after === 200
+      && body.startsWith('name,qty') && otherAfter === 404 && notPending === 404;
+    return [ok, JSON.stringify({ text, before, otherBefore, after, otherAfter, notPending })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-79: contents links to missing headings are struck through and inert
 checks['AC-79'] = async (cdp) => {
   const p = await openPage(cdp, '/?file=docs/toc.md');
