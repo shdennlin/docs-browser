@@ -123,6 +123,33 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "N
 .code-copy:hover, .code-copy:focus-visible { opacity: 1; color: var(--fg); }
 .code-copy.copied { color: var(--ok, var(--fg)); opacity: 1; }
 #preview pre code.hljs { padding: 0; background: transparent; }
+/* CSV table (PRD 7.4): a read-only spreadsheet view; the header rows and the row numbers stay in place */
+#preview .csv-note { color: var(--muted); font-size: 13px; margin: 6px 0; }
+/* the CSV view fills the panel: the note takes its height, the table frame takes the rest and scrolls */
+#preview .csv-view { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+#preview.wide .csv-view { padding: 12px; }
+#preview .csv-note { flex: none; }
+#preview .csv-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+/* margin: 0 overrides the Markdown table rule (12px top and bottom), which would push the header off the frame's top */
+#preview .csv-table { width: 100%; margin: 0; border-collapse: separate; border-spacing: 0; font: 13px/22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+#preview .csv-table th, #preview .csv-table td { height: 24px; padding: 0 8px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; text-align: left; font-weight: normal; }
+#preview .csv-table th { position: sticky; top: 0; z-index: 2; background: var(--bg); color: var(--muted); font-weight: 600; }
+#preview .csv-table thead tr.csv-head th { color: var(--fg); }
+#preview .csv-table tbody th { top: auto; }
+#preview .csv-table .csv-corner, #preview .csv-table .csv-rownum { position: sticky; left: 0; background: var(--bg); text-align: right; color: var(--muted); }
+#preview .csv-table .csv-corner { z-index: 3; }
+#preview .csv-table .csv-rownum { z-index: 1; border-right-width: 2px; min-width: 3em; }
+#preview .csv-table thead tr.csv-head th.csv-rownum { z-index: 3; }
+#preview .csv-table td.num { text-align: right; }
+/* rainbow: one tint per column (lib.js rainbowClass); headers are stronger than the body */
+#preview .csv-table .rb0 { --tint: #ff5555; }
+#preview .csv-table .rb1 { --tint: #ffb86c; }
+#preview .csv-table .rb2 { --tint: #f1fa8c; }
+#preview .csv-table .rb3 { --tint: #50fa7b; }
+#preview .csv-table .rb4 { --tint: #8be9fd; }
+#preview .csv-table .rb5 { --tint: #bd93f9; }
+#preview .csv-table th[class^="rb"] { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--tint) 30%, transparent); }
+#preview .csv-table td[class^="rb"] { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--tint) 9%, transparent); }
 #preview code { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 #preview :not(pre) > code { background: var(--inline-code-bg); color: var(--inline-code-fg); padding: .1em .35em; border-radius: 4px; }
 #preview table { border-collapse: collapse; margin: 12px 0; }
@@ -186,9 +213,16 @@ body.resizing iframe { pointer-events: none; }
 /* outline: floating on the right, opens on hover, can be pinned open */
 #top-tools { position: fixed; top: 44px; right: 14px; z-index: 5; display: flex; gap: 6px; align-items: flex-start; }
 #outline-wrap { position: relative; }
-#copy-name { width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); cursor: pointer; font-size: 15px; line-height: 1; opacity: .75; }
-#copy-name:hover, #copy-name.copied { opacity: 1; }
-#copy-name.copied { background: var(--sel-bg); color: var(--sel-fg); border-color: var(--sel-bg); }
+/* copy menu: one toggle, five items (PRD 7.4) */
+#copy-wrap { position: relative; }
+#copy-toggle { width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); cursor: pointer; font-size: 15px; line-height: 1; opacity: .75; }
+#copy-toggle:hover, #copy-toggle[aria-expanded="true"], #copy-toggle.copied { opacity: 1; }
+#copy-toggle.copied { background: var(--sel-bg); color: var(--sel-fg); border-color: var(--sel-bg); }
+#copy-menu { position: absolute; top: 100%; right: 0; z-index: 6; display: flex; flex-direction: column; gap: 2px; min-width: 220px; margin-top: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); box-shadow: 0 6px 24px #0006; }
+#copy-menu[hidden] { display: none; }
+#copy-menu button { padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: var(--fg); font-family: inherit; font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer; }
+#copy-menu button:hover:not(:disabled), #copy-menu button:focus-visible { background: var(--hover); }
+#copy-menu button:disabled { color: var(--muted); cursor: default; }
 #outline-toggle { width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); cursor: pointer; font-size: 16px; line-height: 1; opacity: .75; }
 #outline-toggle:hover, #outline-toggle[aria-pressed="true"] { opacity: 1; }
 #outline-toggle[aria-pressed="true"] { background: var(--sel-bg); color: var(--sel-fg); border-color: var(--sel-bg); }
@@ -259,7 +293,11 @@ body.fullwidth #preview { max-width: none; }
 #mode-row #expand-all, #mode-row #collapse-all { display: inline-flex; align-items: center; justify-content: center; }
 
 /* tabs */
-#tabs { flex: none; display: flex; align-items: stretch; gap: 2px; padding-bottom: 0; padding: 4px 96px 0 6px; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--bg); scrollbar-width: thin; }
+#tabs { flex: none; display: flex; align-items: stretch; gap: 2px; padding-bottom: 0; padding: 4px 6px 0 6px; overflow-x: auto; background: var(--bg); scrollbar-width: thin; }
+/* the tab bar: the tabs, and at its right end the copy menu button (#copy-wrap); hidden when both are */
+#tabbar { flex: none; display: flex; align-items: center; gap: 6px; padding-right: 6px; border-bottom: 1px solid var(--border); background: var(--bg); }
+#tabbar:not(:has(#tabs:not([hidden]))):not(:has(#copy-wrap:not([hidden]))) { display: none; }
+#tabbar #tabs { flex: 1 1 auto; min-width: 0; }
 .tab { display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 4px 6px 4px 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: var(--muted); cursor: pointer; font-size: 13px; white-space: nowrap; user-select: none; }
 .tab:hover { background: var(--hover); color: var(--fg); }
 .tab.active { background: var(--control-bg); color: var(--fg); box-shadow: inset 0 -2px 0 var(--sel-bg); }

@@ -19,6 +19,9 @@ test('ut_28 media types and tree badges', () => {
   assert.equal(L.badgeFor('ci.yaml').label, 'YAML'); assert.equal(L.badgeFor('ci.yaml').cls, 'yaml'); assert.equal(L.badgeFor('ci.yaml').src, '/icons/yaml.svg'); assert.equal(L.badgeFor('a.md').src, '/icons/markdown.svg');
   assert.equal(L.textLanguage('x.yml'), 'yaml');
   assert.equal(L.textLanguage('x.json'), 'json');
+  assert.equal(L.isPreviewText('table.csv'), true);
+  assert.equal(L.badgeFor('table.CSV').label, 'CSV'); assert.equal(L.badgeFor('table.CSV').cls, 'csv'); assert.equal(L.badgeFor('table.csv').src, '/icons/csv.svg');
+  assert.equal(L.textLanguage('table.csv'), null);
 });
 
 test('ac_16 slugs follow the GitHub rules', () => {
@@ -205,4 +208,39 @@ test('formatAgo gives a short relative time', () => {
   assert.equal(ago(86400 * 45), '1 month ago');
   assert.equal(ago(86400 * 400), '1 year ago');
   assert.equal(L.formatAgo(now + 5000, now), 'just now'); // a clock a little ahead
+});
+
+test('ut_32 copy menu: file name and folder of relative and absolute paths', () => {
+  assert.equal(L.fileName('docs/a.md'), 'a.md');
+  assert.equal(L.fileName('a.md'), 'a.md');
+  assert.equal(L.parentFolder('docs/sub/a.md'), 'docs/sub');
+  assert.equal(L.parentFolder('docs/a.md'), 'docs');
+  assert.equal(L.parentFolder('a.md'), '.');          // a root-level file: the root folder
+  assert.equal(L.parentFolder('/Users/x/a.md'), '/Users/x');
+  assert.equal(L.parentFolder('/a.md'), '/');
+});
+
+test('ut_31 CSV table: parsing, column letters, numbers, rainbow classes', () => {
+  // quoted commas, escaped quotes, line breaks inside quotes, CRLF, empty fields, ragged rows
+  assert.deepEqual(L.parseCsv('a,b\n1,2\n'), [['a', 'b'], ['1', '2']]);
+  assert.deepEqual(L.parseCsv('name,note\n"a, b","say ""hi"""\n'), [['name', 'note'], ['a, b', 'say "hi"']]);
+  assert.deepEqual(L.parseCsv('x,"line1\nline2"\r\ny,z'), [['x', 'line1\nline2'], ['y', 'z']]);
+  assert.deepEqual(L.parseCsv('a,,c\r\n'), [['a', '', 'c']]);
+  assert.deepEqual(L.parseCsv('1,2,3\n4\n'), [['1', '2', '3'], ['4']]);
+  assert.deepEqual(L.parseCsv('a\n\nb'), [['a'], [''], ['b']]);
+  assert.deepEqual(L.parseCsv('﻿h1,h2\n'), [['h1', 'h2']]);
+  assert.deepEqual(L.parseCsv('a"b,c'), [['a"b', 'c']]); // a quote inside an unquoted field is kept
+  assert.deepEqual(L.parseCsv(''), []);
+  assert.deepEqual(L.parseCsv('\n'), [['']]);
+  // column letters follow the spreadsheet order
+  assert.deepEqual([0, 1, 25, 26, 27, 51, 52, 701].map(L.columnLetters), ['A', 'B', 'Z', 'AA', 'AB', 'AZ', 'BA', 'ZZ']);
+  // a cell that reads as a number is right-aligned; text is not
+  for (const v of ['3', ' -4.5 ', '+1e3', '.5', '0']) assert.equal(L.isNumericCell(v), true, v);
+  for (const v of ['', 'a1', '1,000', '1.2.3', '--1', 'NaN', '12abc']) assert.equal(L.isNumericCell(v), false, v);
+  // rainbow classes cycle through the palette
+  assert.equal(L.rainbowClass(0), 'rb0');
+  assert.equal(L.rainbowClass(5), 'rb5');
+  assert.equal(L.rainbowClass(6), 'rb0');
+  assert.equal(L.isCsv('Data.CSV'), true);
+  assert.equal(L.isCsv('data.json'), false);
 });

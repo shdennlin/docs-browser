@@ -47,7 +47,19 @@
     </aside>
     <div id="resizer" role="separator" aria-orientation="vertical" aria-label="Resize the file list" tabindex="0"></div>
     <div id="content">
-      <div id="tabs" role="tablist" aria-label="Open files" hidden></div>
+      <div id="tabbar">
+        <div id="tabs" role="tablist" aria-label="Open files" hidden></div>
+        <div id="copy-wrap" hidden>
+          <button id="copy-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Copy a name or path" title="Copy a name or path">&#10064;</button>
+          <div id="copy-menu" role="menu" hidden>
+            <button type="button" role="menuitem" data-copy="name">Copy file name</button>
+            <button type="button" role="menuitem" data-copy="relFile">Copy relative file path</button>
+            <button type="button" role="menuitem" data-copy="relFolder">Copy relative folder path</button>
+            <button type="button" role="menuitem" data-copy="fullFile">Copy full path</button>
+            <button type="button" role="menuitem" data-copy="fullFolder">Copy full folder path</button>
+          </div>
+        </div>
+      </div>
       <main id="main">
         <div id="live-status" class="banner" role="status" hidden></div>
         <div id="banners"></div>
@@ -95,7 +107,6 @@
       </div>
     </div>
     <div id="top-tools">
-      <button id="copy-name" type="button" hidden aria-label="Copy file name" title="Copy file name">&#10064;</button>
   <div id="outline-wrap" hidden>
       <button id="outline-toggle" type="button" aria-label="Outline" aria-pressed="false" title="Outline (click to pin)">&#9776;</button>
       <nav id="outline" aria-label="Outline"></nav>

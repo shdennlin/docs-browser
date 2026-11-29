@@ -52,8 +52,8 @@ docs-browser [OPTIONS] [DIRECTORY]
   directory that is missing, not a directory, or cannot be read.
 - The URL is printed at startup (`Serving <folder> at http://127.0.0.1:4747`). A file argument also prints `Opening <url>`, the page for that file. If 4747 is busy and `--port` was not given, the next free port is used and a `note:` line says so.
 - Listed: Markdown (`.md`, `.markdown`), HTML (`.htm`, `.html`), images (`.png`, `.jpg`, `.jpeg`, `.gif`,
-  `.webp`, `.avif`), PDF, and JSON and YAML (`.json`, `.yaml`, `.yml`). Images and PDF are shown directly;
-  JSON and YAML are shown as text. A page can also load the CSS, JavaScript, images and fonts next to it.
+  `.webp`, `.avif`), PDF, and JSON, YAML and CSV (`.json`, `.yaml`, `.yml`, `.csv`). Images and PDF are shown directly;
+  JSON and YAML are shown as highlighted text; CSV is shown as a read-only table with column letters and a rainbow tint per column. A page can also load the CSS, JavaScript, images and fonts next to it.
 - `/?file=docs/architecture.md#section` opens a file directly; the address bar always shows the current file.
 - Drag the divider between the list and the preview to change the width of the list (keyboard: focus the
   divider, then Left, Right or Home; double click resets it). The width is remembered by the browser.

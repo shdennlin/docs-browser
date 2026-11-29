@@ -24,16 +24,26 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &["md", "markdown", "html", "htm"];
 /// shows directly from `/files/*`. SVG is not listed: it can carry script, so it is served but not shown.
 pub const LISTED_EXTENSIONS: &[&str] = &[
     "md", "markdown", "html", "htm", "png", "jpg", "jpeg", "gif", "webp", "avif", "pdf", "json",
-    "yaml", "yml",
+    "yaml", "yml", "csv",
 ];
 
 /// Text files previewed as plain text through `/api/file` only (PRD 7.4). They are not on the
 /// `/files/*` whitelist, so the page cannot load them directly.
-pub const PREVIEW_TEXT_EXTENSIONS: &[&str] = &["json", "yaml", "yml"];
+pub const PREVIEW_TEXT_EXTENSIONS: &[&str] = &["json", "yaml", "yml", "csv"];
 
 /// Whether the tree and the watcher index a file: a whitelisted file, or a text preview.
 pub fn is_indexed(path: &Path) -> bool {
     has_extension(path, SERVED_EXTENSIONS) || has_extension(path, PREVIEW_TEXT_EXTENSIONS)
+}
+
+/// The endpoint `/api/info` resolves a path with. Text previews (JSON, YAML, CSV) are not on the `/files/*`
+/// whitelist, so they resolve as `/api/file` does; every other listed type resolves as `/files/*` does.
+pub fn info_endpoint(input: &str) -> Endpoint {
+    if has_extension(Path::new(input), PREVIEW_TEXT_EXTENSIONS) {
+        Endpoint::ApiText
+    } else {
+        Endpoint::Files
+    }
 }
 
 /// Extensions accepted by `/api/file`.
@@ -389,6 +399,7 @@ mod tests {
         assert!(has_extension(Path::new("a.pdf"), LISTED_EXTENSIONS));
         assert!(!has_extension(Path::new("a.svg"), LISTED_EXTENSIONS));
         assert!(has_extension(Path::new("a.json"), LISTED_EXTENSIONS));
+        assert!(has_extension(Path::new("a.csv"), LISTED_EXTENSIONS));
         assert!(has_extension(Path::new("a.pdf"), SERVED_EXTENSIONS));
         assert!(!has_extension(Path::new("a.pdf"), MARKDOWN_EXTENSIONS));
     }
@@ -398,18 +409,32 @@ mod tests {
         let outer = TestDir::new("ut29");
         outer.write("docs/data.json", "{}");
         outer.write("docs/config.yaml", "a: 1");
+        outer.write("docs/table.csv", "a,b\n1,2\n");
         outer.write("docs/notes.md", "# n");
         outer.write("docs/pic.png", "x");
         let r = Resolver::new(&outer.path, false).unwrap();
         assert!(r.resolve("docs/data.json", Endpoint::ApiText).is_ok());
         assert!(r.resolve("docs/config.yaml", Endpoint::ApiText).is_ok());
+        assert!(r.resolve("docs/table.csv", Endpoint::ApiText).is_ok());
         assert!(r.resolve("docs/notes.md", Endpoint::ApiText).is_ok());
         assert_eq!(r.resolve("docs/data.json", Endpoint::Files), Err(Denied::NotWhitelisted));
         assert_eq!(r.resolve("docs/config.yaml", Endpoint::Files), Err(Denied::NotWhitelisted));
+        assert_eq!(r.resolve("docs/table.csv", Endpoint::Files), Err(Denied::NotWhitelisted));
+        assert_eq!(r.resolve("docs/table.csv", Endpoint::ApiFile), Err(Denied::UnsupportedType));
         assert_eq!(r.resolve("docs/data.json", Endpoint::ApiFile), Err(Denied::UnsupportedType));
         assert_eq!(r.resolve("docs/pic.png", Endpoint::ApiText), Err(Denied::UnsupportedType));
         assert!(is_indexed(Path::new("a.json")));
         assert!(!is_indexed(Path::new("a.txt")));
+        // /api/info (copy menu full paths, file information bar): text previews resolve as /api/file does,
+        // every other listed type as /files/* does, so a CSV, JSON or YAML file gets its absolutePath
+        for text in ["docs/data.json", "docs/config.yaml", "docs/table.csv"] {
+            assert_eq!(info_endpoint(text), Endpoint::ApiText, "{text}");
+            assert!(r.resolve(text, info_endpoint(text)).is_ok(), "{text}");
+        }
+        for other in ["docs/pic.png", "docs/notes.md"] {
+            assert_eq!(info_endpoint(other), Endpoint::Files, "{other}");
+            assert!(r.resolve(other, info_endpoint(other)).is_ok(), "{other}");
+        }
     }
 
     #[test]

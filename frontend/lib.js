@@ -16,8 +16,8 @@
   // Images the viewer shows and lists in the tree (SVG is excluded: it can carry script).
   var PREVIEW_IMAGES = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif'];
   var PDF = ['pdf'];
-  // Text previews: shown as plain text from /api/file, highlighted for JSON and YAML (PRD 7.4).
-  var PREVIEW_TEXT = ['json', 'yaml', 'yml'];
+  // Text previews: shown as plain text from /api/file, highlighted for JSON and YAML, not for CSV (PRD 7.4).
+  var PREVIEW_TEXT = ['json', 'yaml', 'yml', 'csv'];
 
   // Lower-cased extension of the last path segment; a dot file such as ".env" has none (as in Rust).
   function ext(path) {
@@ -33,8 +33,12 @@
   function isPreviewImage(path) { return inList(PREVIEW_IMAGES, ext(path)); }
   function isPdf(path) { return inList(PDF, ext(path)); }
   function isPreviewText(path) { return inList(PREVIEW_TEXT, ext(path)); }
-  // The highlighting language of a text preview (highlight.js name).
-  function textLanguage(path) { return ext(path) === 'json' ? 'json' : 'yaml'; }
+  function isCsv(path) { return ext(path) === 'csv'; }
+  // The highlighting language of a text preview (highlight.js name), or null for no highlighting (CSV).
+  function textLanguage(path) {
+    if (ext(path) === 'csv') return null;
+    return ext(path) === 'json' ? 'json' : 'yaml';
+  }
   // The small label before a tree entry: its CSS class and its text (PRD 7.3).
   // The type of a listed file: its CSS class, its name (the tooltip) and its icon file (frontend/icons,
   // from the Material Icon Theme, MIT: see frontend/icons/LICENSE-material-icon-theme.txt).
@@ -43,6 +47,7 @@
     if (isPreviewImage(path)) return { cls: 'img', label: 'Image', src: '/icons/image.svg' };
     if (isPdf(path)) return { cls: 'pdf', label: 'PDF', src: '/icons/pdf.svg' };
     if (ext(path) === 'json') return { cls: 'json', label: 'JSON', src: '/icons/json.svg' };
+    if (ext(path) === 'csv') return { cls: 'csv', label: 'CSV', src: '/icons/csv.svg' };
     if (isPreviewText(path)) return { cls: 'yaml', label: 'YAML', src: '/icons/yaml.svg' };
     return { cls: 'md', label: 'Markdown', src: '/icons/markdown.svg' };
   }
@@ -344,8 +349,62 @@
     return n + ' ' + best[1] + (n === 1 ? '' : 's') + ' ago';
   }
 
+  // ---------------------------------------------------------------- CSV table (PRD 7.4)
+  // RFC 4180 style: "" inside quotes is one quote, a quoted field may hold commas and line breaks, and CR LF,
+  // LF or CR ends a row. A byte order mark is dropped. A final line break does not add an empty row.
+  function parseCsv(text) {
+    var s = String(text);
+    if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
+    var rows = [], row = [], field = '', quoted = false, i = 0, n = s.length;
+    while (i < n) {
+      var c = s[i];
+      if (quoted) {
+        if (c !== '"') { field += c; i++; continue; }
+        if (s[i + 1] === '"') { field += '"'; i += 2; continue; }
+        quoted = false; i++; continue;
+      }
+      if (c === '"' && field === '') { quoted = true; i++; continue; }
+      if (c === ',') { row.push(field); field = ''; i++; continue; }
+      if (c === '\r' || c === '\n') {
+        row.push(field); rows.push(row); row = []; field = '';
+        i += (c === '\r' && s[i + 1] === '\n') ? 2 : 1;
+        continue;
+      }
+      field += c; i++;
+    }
+    if (field !== '' || row.length) { row.push(field); rows.push(row); }
+    return rows;
+  }
+  // Column names as in a spreadsheet: 0 -> A, 25 -> Z, 26 -> AA, 27 -> AB.
+  function columnLetters(index) {
+    var s = '';
+    for (var k = index + 1; k > 0; k = Math.floor((k - 1) / 26)) s = String.fromCharCode(65 + ((k - 1) % 26)) + s;
+    return s;
+  }
+  var NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
+  // A cell that reads as a number is right-aligned.
+  function isNumericCell(value) { return NUMBER.test(String(value).trim()); }
+  // The tint class of a column; the palette has this many classes in style.css (rb0 .. rb5).
+  var RAINBOW_COUNT = 6;
+  function rainbowClass(index) { return 'rb' + (index % RAINBOW_COUNT); }
+
+  // ---------------------------------------------------------------- copy menu (PRD 7.4)
+  // The last part of a path: 'docs/a.md' -> 'a.md'.
+  function fileName(path) { return String(path).split('/').pop(); }
+  // The folder of a path, relative or absolute: 'docs/sub/a.md' -> 'docs/sub', 'a.md' -> '.' (the root),
+  // '/Users/x/a.md' -> '/Users/x', '/a.md' -> '/'.
+  function parentFolder(path) {
+    var s = String(path);
+    var i = s.lastIndexOf('/');
+    if (i === -1) return '.';
+    return i === 0 ? '/' : s.slice(0, i);
+  }
+
   return {
     SIDEBAR_DEFAULT: SIDEBAR_DEFAULT, SIDEBAR_MIN: SIDEBAR_MIN,
+    fileName: fileName, parentFolder: parentFolder,
+    parseCsv: parseCsv, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass,
+    isCsv: isCsv,
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,
     queryTokens: queryTokens, fuzzyMatch: fuzzyMatch, fuzzyFiles: fuzzyFiles, collectDirs: collectDirs,
