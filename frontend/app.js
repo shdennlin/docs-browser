@@ -720,8 +720,9 @@
     }
   }
 
-  // JSON and YAML files are shown as text from `/api/file` (same reader and size cap as Markdown). The file
+  // JSON, YAML and CSV files are shown as text from `/api/file` (same reader and size cap as Markdown). The file
   // text only ever enters through textContent; highlight.js then colours the element and escapes it itself.
+  // CSV has no highlight language, so its code element is left as plain text.
   async function renderText(path, token) {
     var res = await fetch('/api/file?path=' + encodeURIComponent(path), { cache: 'no-store' });
     if (token !== state.token) return;
@@ -729,16 +730,79 @@
     if (!res.ok) throw new Error('request failed: ' + res.status);
     var text = await res.text();
     if (token !== state.token) return;
+    if (L.isCsv(path)) return renderCsv(text);
     var pre = document.createElement('pre');
     pre.className = 'text-preview';
     var code = document.createElement('code');
     var lang = L.textLanguage(path);
-    code.className = 'language-' + lang;
+    if (lang) code.className = 'language-' + lang;
     code.textContent = text;
     pre.appendChild(code);
     clear(els.preview);
     els.preview.appendChild(pre);
-    if (window.hljs && window.hljs.getLanguage && window.hljs.getLanguage(lang)) window.hljs.highlightElement(code);
+    if (lang && window.hljs && window.hljs.getLanguage && window.hljs.getLanguage(lang)) window.hljs.highlightElement(code);
+  }
+
+  // CSV files are a read-only table, like a spreadsheet (PRD 7.4). Every cell is written with textContent, so
+  // the file's text is never parsed as HTML. Rows past CSV_MAX_ROWS are left out so a large file stays
+  // responsive; a note says how many rows there are.
+  var CSV_MAX_ROWS = 1000;
+  function csvCell(tag, text, cls) {
+    var cell = document.createElement(tag);
+    if (cls) cell.className = cls;
+    cell.textContent = text;
+    return cell;
+  }
+  function renderCsv(text) {
+    var rows = L.parseCsv(text);
+    var view = document.createElement('div');
+    view.className = 'csv-view';
+    // A table uses the whole right panel, width and height, like an HTML page (the `wide` class).
+    els.preview.classList.add('wide');
+    clear(els.preview);
+    els.preview.appendChild(view);
+    if (!rows.length) { view.appendChild(csvCell('p', 'Empty file.', 'csv-note')); return; }
+    var cols = 0;
+    rows.forEach(function (r) { if (r.length > cols) cols = r.length; });
+    if (rows.length > CSV_MAX_ROWS) {
+      view.appendChild(csvCell('p', 'Showing the first ' + CSV_MAX_ROWS + ' of ' + rows.length + ' rows.', 'csv-note'));
+    }
+    var table = document.createElement('table');
+    table.className = 'csv-table';
+    var thead = document.createElement('thead');
+    var letters = document.createElement('tr');
+    letters.className = 'csv-letters';
+    letters.appendChild(csvCell('th', '', 'csv-corner'));
+    for (var c = 0; c < cols; c++) letters.appendChild(csvCell('th', L.columnLetters(c), L.rainbowClass(c)));
+    thead.appendChild(letters);
+    var head = null;
+    var body = document.createElement('tbody');
+    rows.slice(0, CSV_MAX_ROWS).forEach(function (r, index) {
+      var tr = document.createElement('tr');
+      var isHead = index === 0;
+      if (isHead) tr.className = 'csv-head';
+      tr.appendChild(csvCell('th', String(index + 1), 'csv-rownum'));
+      for (var k = 0; k < cols; k++) {
+        var value = k < r.length ? r[k] : '';
+        var tag = isHead ? 'th' : 'td';
+        var cls = L.rainbowClass(k) + (!isHead && L.isNumericCell(value) ? ' num' : '');
+        var cell = csvCell(tag, value, cls);
+        if (value) cell.title = value;
+        tr.appendChild(cell);
+      }
+      if (isHead) { head = tr; thead.appendChild(tr); } else body.appendChild(tr);
+    });
+    table.appendChild(thead);
+    table.appendChild(body);
+    var wrap = document.createElement('div');
+    wrap.className = 'csv-wrap';
+    wrap.appendChild(table);
+    view.appendChild(wrap);
+    // The header row sticks under the column letters; its offset is the letters row's measured height.
+    if (head) {
+      var offset = letters.getBoundingClientRect().height + 'px';
+      head.querySelectorAll('th').forEach(function (th) { th.style.top = offset; });
+    }
   }
 
   async function renderHtml(path, token) {
@@ -781,6 +845,8 @@
       if (!r.ok) throw new Error('no info');
       var info = await r.json();
       if (token !== state.token) return;
+      state.absolutePath = typeof info.absolutePath === 'string' ? info.absolutePath : null;
+      updateCopyMenu();
       clear(bar);
       var now = Date.now();
       // Only a loopback server sends absolutePath (PRD 7.3); the custom scheme opens the file in VS Code.
@@ -831,6 +897,7 @@
       $('#main').scrollTop = 0;
     }
     state.current = path;
+    state.absolutePath = null; // until this file's info arrives (loadInfo)
     updateCopyButton();
     markSelected(true);
     if (!path) {
@@ -1302,11 +1369,36 @@
   try { setWrap(localStorage.getItem(WRAP_KEY) !== '0', false); } catch (e) { /* storage may be off */ }
 
   // ------------------------------------------------------------ copy the file name (PRD 7.4)
-  var copyBtn = $('#copy-name');
+  var copyWrap = $('#copy-wrap'), copyToggle = $('#copy-toggle'), copyMenu = $('#copy-menu');
   var copyTimer = null;
+  var ABSOLUTE_ITEMS = ['fullFile', 'fullFolder'];
   function updateCopyButton() {
-    copyBtn.hidden = !state.current;
-    copyBtn.title = state.current ? 'Copy file name: ' + state.current.split('/').pop() : 'Copy file name';
+    copyWrap.hidden = !state.current;
+    setCopyMenuOpen(false);
+    updateCopyMenu();
+  }
+  // The two full-path items need the absolute path, which only a loopback server sends (PRD 7.3).
+  function updateCopyMenu() {
+    copyMenu.querySelectorAll('button[data-copy]').forEach(function (b) {
+      var needsAbsolute = ABSOLUTE_ITEMS.indexOf(b.dataset.copy) !== -1;
+      b.disabled = needsAbsolute && !state.absolutePath;
+      b.title = b.disabled ? 'Needs the server on this computer' : '';
+    });
+  }
+  function setCopyMenuOpen(open) {
+    copyMenu.hidden = !open;
+    copyToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  // The text of one copy item for the open file, or null when it is not available.
+  function copyValue(kind) {
+    if (!state.current) return null;
+    if (kind === 'name') return L.fileName(state.current);
+    if (kind === 'relFile') return state.current;
+    if (kind === 'relFolder') return L.parentFolder(state.current);
+    if (!state.absolutePath) return null;
+    if (kind === 'fullFile') return state.absolutePath;
+    if (kind === 'fullFolder') return L.parentFolder(state.absolutePath);
+    return null;
   }
   function copyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
@@ -1323,17 +1415,26 @@
       if (ok) resolve(); else reject(new Error('copy failed'));
     });
   }
-  copyBtn.addEventListener('click', function () {
-    if (!state.current) return;
-    var name = state.current.split('/').pop();
-    copyText(name).then(function () {
-      copyBtn.classList.add('copied');
-      copyBtn.textContent = '\u2713';
+  copyToggle.addEventListener('click', function () { setCopyMenuOpen(copyMenu.hidden); });
+  // a click outside the menu, or Escape, closes it
+  document.addEventListener('click', function (e) { if (!copyWrap.contains(e.target)) setCopyMenuOpen(false); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !copyMenu.hidden) { setCopyMenuOpen(false); copyToggle.focus(); }
+  });
+  copyMenu.addEventListener('click', function (e) {
+    var item = e.target.closest('button[data-copy]');
+    if (!item || item.disabled) return;
+    var text = copyValue(item.dataset.copy);
+    if (text === null) return;
+    setCopyMenuOpen(false);
+    copyText(text).then(function () {
+      copyToggle.classList.add('copied');
+      copyToggle.textContent = '\u2713';
     }, function () {
-      copyBtn.textContent = '!';
+      copyToggle.textContent = '!';
     }).then(function () {
       clearTimeout(copyTimer);
-      copyTimer = setTimeout(function () { copyBtn.classList.remove('copied'); copyBtn.textContent = '\u2750'; }, 1200);
+      copyTimer = setTimeout(function () { copyToggle.classList.remove('copied'); copyToggle.textContent = '\u2750'; }, 1200);
     });
   });
 

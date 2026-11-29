@@ -903,7 +903,9 @@ checks['AC-77'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
-// ---- AC-78: copy the file name
+// ---- AC-78: the copy menu (PRD 7.4): a toggle opens five items; a click copies the chosen text, closes the
+// menu and flashes the toggle; Escape and a click outside close it; the tools clear the outline button
+const CLIP_STUB = "window.__copied = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: function (t) { window.__copied.push(t); return Promise.resolve(); } }, configurable: true }); true";
 checks['AC-78'] = async (cdp) => {
   const p = await openPage(cdp, null);
   try {
@@ -911,30 +913,71 @@ checks['AC-78'] = async (cdp) => {
     await p.goto('/'); await p.ready();
     await q("Object.keys(localStorage).filter(k => k.indexOf('docs-browser.tabs.') === 0).forEach(k => localStorage.removeItem(k)); true"); // a bare address reopens remembered tabs (AC-99)
     await p.goto('/'); await p.ready();
-    const hiddenWithoutFile = await q("document.getElementById('copy-name').hidden");
+    const hiddenWithoutFile = await q("document.getElementById('copy-wrap').hidden");
     await p.goto('/?file=docs/subdir/rel.md'); await p.ready();
-    await q("window.__copied = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: function (t) { window.__copied.push(t); return Promise.resolve(); } }, configurable: true }); true");
-    const shown = await q("!document.getElementById('copy-name').hidden");
-    const title = await q("document.getElementById('copy-name').title");
-    await q("document.getElementById('copy-name').click(); true");
-    await sleep(100);
-    const after = await q("({copied: window.__copied, text: document.getElementById('copy-name').textContent, cls: document.getElementById('copy-name').className})");
+    await q(CLIP_STUB);
+    const shown = await q("!document.getElementById('copy-wrap').hidden");
+    const menuClosed = await q("document.getElementById('copy-menu').hidden");
+    const labels = await q("[...document.querySelectorAll('#copy-menu button')].map(function (b) { return b.textContent; })");
+    await q("document.getElementById('copy-toggle').click(); true"); await sleep(50);
+    const opened = await q("!document.getElementById('copy-menu').hidden");
+    await q("document.querySelector('#copy-menu button[data-copy=name]').click(); true"); await sleep(100);
+    const copied = await q("window.__copied");
+    const closedAfter = await q("document.getElementById('copy-menu').hidden");
+    const after = await q("({text: document.getElementById('copy-toggle').textContent, cls: document.getElementById('copy-toggle').className})");
     await sleep(1400);
-    const reset = await q("({text: document.getElementById('copy-name').textContent, cls: document.getElementById('copy-name').className})");
-    // an HTML page: button visible, name copied
+    const reset = await q("({text: document.getElementById('copy-toggle').textContent, cls: document.getElementById('copy-toggle').className})");
+    // Escape closes an open menu
+    await q("document.getElementById('copy-toggle').click(); true"); await sleep(50);
+    await q("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true"); await sleep(50);
+    const escClosed = await q("document.getElementById('copy-menu').hidden");
+    // a click outside closes it
+    await q("document.getElementById('copy-toggle').click(); true"); await sleep(50);
+    await q("document.querySelector('#preview').click(); true"); await sleep(50);
+    const outsideClosed = await q("document.getElementById('copy-menu').hidden");
+    // an HTML page: the tools are shown too
     await p.goto('/?file=docs/flow.html'); await p.ready();
-    await q("window.__copied = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: function (t) { window.__copied.push(t); return Promise.resolve(); } }, configurable: true }); true");
-    const htmlShown = await q("!document.getElementById('copy-name').hidden");
-    await q("document.getElementById('copy-name').click(); true");
-    await sleep(100);
-    const htmlCopied = await q("window.__copied");
-    // the buttons do not overlap (a file with headings, so the outline button exists)
+    const htmlShown = await q("!document.getElementById('copy-wrap').hidden");
+    // the tools do not overlap the outline button (a file with headings)
     await p.goto('/?file=docs/code.md'); await p.ready();
-    const overlap = await q("(function(){var a=document.getElementById('copy-name').getBoundingClientRect();var b=document.getElementById('outline-toggle');if(document.getElementById('outline-wrap').hidden)return false;var r=b.getBoundingClientRect();return !(a.right<=r.left||r.right<=a.left)})()");
-    const ok = hiddenWithoutFile === true && shown === true && title.includes('rel.md') && after.copied.length === 1 && after.copied[0] === 'rel.md'
+    // both axes: the copy toggle is in the tab bar, the outline toggle floats below it
+    const rects = await q("(function(){var a=document.getElementById('copy-wrap').getBoundingClientRect();var b=document.getElementById('outline-toggle').getBoundingClientRect();return {copy:[a.left,a.top,a.right,a.bottom],outline:[b.left,b.top,b.right,b.bottom],outlineShown:!document.getElementById('outline-wrap').hidden}})()");
+    const overlap = rects.outlineShown && !(rects.copy[2] <= rects.outline[0] || rects.outline[2] <= rects.copy[0] || rects.copy[3] <= rects.outline[1] || rects.outline[3] <= rects.copy[1]);
+    const inTabbar = await q("!!document.querySelector('#tabbar #copy-wrap')"); // the toggle sits in the tab bar
+    const ok = inTabbar === true && hiddenWithoutFile === true && shown === true && menuClosed === true
+      && labels.join('|') === 'Copy file name|Copy relative file path|Copy relative folder path|Copy full path|Copy full folder path'
+      && opened === true && copied.length === 1 && copied[0] === 'rel.md' && closedAfter === true
       && after.text === '✓' && after.cls.includes('copied') && !reset.cls.includes('copied') && reset.text !== '✓'
-      && htmlShown === true && htmlCopied.length === 1 && htmlCopied[0] === 'flow.html' && overlap === false;
-    return [ok, JSON.stringify({ hiddenWithoutFile, shown, title, after, reset, htmlShown, htmlCopied, overlap })];
+      && escClosed === true && outsideClosed === true && htmlShown === true && overlap === false;
+    return [ok, JSON.stringify({ hiddenWithoutFile, shown, labels, opened, copied, closedAfter, after, reset, escClosed, outsideClosed, htmlShown, overlap, rects })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-106: the five copy items give the name, the relative file and folder, the full path and the full
+// folder; the root folder of a root-level file is '.' (PRD 7.4). A loopback server supplies the full paths.
+checks['AC-106'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/subdir/rel.md'); await p.ready();
+    await q(CLIP_STUB);
+    await waitFor(() => p.ev("!document.querySelector('#copy-menu button[data-copy=fullFile]').disabled"), 5000, 50);
+    const values = {};
+    for (const k of ['name', 'relFile', 'relFolder', 'fullFile', 'fullFolder']) {
+      await q(`window.__copied = []; document.getElementById('copy-toggle').click(); document.querySelector('#copy-menu button[data-copy=${k}]').click(); true`);
+      await sleep(80);
+      values[k] = await q('window.__copied[0]');
+    }
+    await p.goto('/?file=README.md'); await p.ready();
+    await q(CLIP_STUB);
+    await waitFor(() => p.ev("!document.querySelector('#copy-menu button[data-copy=fullFolder]').disabled"), 5000, 50);
+    await q("document.getElementById('copy-toggle').click(); document.querySelector('#copy-menu button[data-copy=relFolder]').click(); true"); await sleep(80);
+    const rootFolder = await q('window.__copied[0]');
+    const ok = values.name === 'rel.md' && values.relFile === 'docs/subdir/rel.md' && values.relFolder === 'docs/subdir'
+      && values.fullFile.endsWith('/docs/subdir/rel.md')
+      && values.fullFolder === values.fullFile.slice(0, values.fullFile.lastIndexOf('/'))
+      && rootFolder === '.';
+    return [ok, JSON.stringify({ values, rootFolder })];
   } finally { await p.close(); }
 };
 
@@ -1420,6 +1463,83 @@ checks['AC-98'] = async (cdp) => {
       && json.text.indexOf('"name": "fixture"') !== -1 && json.highlighted && json.cls.indexOf('language-json') !== -1
       && yaml.text.indexOf('port: 4747') !== -1 && yaml.highlighted;
     return [ok, JSON.stringify({ tree, json: { highlighted: json.highlighted, cls: json.cls }, yaml: { highlighted: yaml.highlighted } })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-104: a CSV file opens as a read-only table: column letters, row numbers, a sticky header, numbers
+// right-aligned, rainbow column tints, and the cell text is literal (a <b> tag stays text) (PRD 7.4)
+checks['AC-104'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/table.csv'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview table.csv-table')"), 5000, 50);
+    const t = await q(`(function () {
+      var table = document.querySelector('#preview table.csv-table');
+      var letters = [...table.querySelectorAll('tr.csv-letters th')].map(function (th) { return th.textContent; });
+      var head = [...table.querySelectorAll('tr.csv-head th')].map(function (th) { return th.textContent; });
+      var rows = [...table.querySelectorAll('tbody tr')].map(function (tr) { return [...tr.children].map(function (c) { return c.textContent; }); });
+      var num = table.querySelector('tbody td.num');
+      var stickyHead = getComputedStyle(table.querySelector('tr.csv-letters th')).position === 'sticky'
+        && getComputedStyle(table.querySelector('tr.csv-head th')).position === 'sticky';
+      var bodyRowNumTop = getComputedStyle(table.querySelector('tbody th')).top;
+      var tintClass = (table.querySelector('tbody td').className.match(/^rb\\d/) || [''])[0];
+      return {
+        letters: letters, head: head, rows: rows,
+        numRight: !!num && getComputedStyle(num).textAlign === 'right',
+        stickyHead: stickyHead, bodyRowNumTop: bodyRowNumTop,
+        tint: tintClass, rawPre: !!document.querySelector('#preview pre'),
+        fillsWidth: Math.abs(table.getBoundingClientRect().width - table.parentElement.clientWidth) < 3,
+        injected: !!table.querySelector('b'), bold: rows.length > 0 && rows[0][3] === '<b>bold</b>',
+      };
+    })()`);
+    const ok = t.letters.join('|') === '|A|B|C'
+      && t.head.join('|') === '1|name|qty|note'
+      && t.rows.length === 2
+      && t.rows[0].join('|') === '2|widget|3|<b>bold</b>'
+      && t.rows[1].join('|') === '3|a, b|4|plain'
+      && t.numRight && t.stickyHead && t.bodyRowNumTop !== '0px' && t.tint !== ''
+      && t.fillsWidth && !t.rawPre && !t.injected && t.bold;
+    return [ok, JSON.stringify(t)];
+  } finally { await p.close(); }
+};
+
+// ---- AC-105: a wide CSV fills the right panel (width and height); the table is wider than the frame and
+// scrolls inside it, and the header rows stay put (PRD 7.4)
+checks['AC-105'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/wide.csv'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview table.csv-table')"), 5000, 50);
+    const t = await q(`(function () {
+      var wrap = document.querySelector('#preview .csv-wrap');
+      var table = wrap.querySelector('table');
+      var preview = document.querySelector('#preview').getBoundingClientRect();
+      var frame = wrap.getBoundingClientRect();
+      var headBefore = wrap.querySelector('tr.csv-letters th').getBoundingClientRect().top;
+      wrap.scrollTop = 200;
+      var headAfter = wrap.querySelector('tr.csv-letters th').getBoundingClientRect().top;
+      return {
+        previewWidth: preview.width, frameWidth: frame.width, frameBottom: frame.bottom, viewport: window.innerHeight,
+        frameHeight: frame.height, tableWider: table.getBoundingClientRect().width > wrap.clientWidth,
+        scrollsX: wrap.scrollWidth > wrap.clientWidth, scrollsY: wrap.scrollHeight > wrap.clientHeight,
+        letterRowStuck: Math.abs(headAfter - (frame.top + 1)) < 2, letters: table.querySelectorAll('tr.csv-letters th').length,
+        headBefore: headBefore, headAfter: headAfter, frameTop: frame.top, scrollTop: wrap.scrollTop,
+        // the copy toggle is in the tab bar, above the frame; the outline toggle (#outline-wrap) is hidden for a CSV
+        toolsOverlap: (function () {
+          var boxes = [document.querySelector('#copy-wrap'), document.querySelector('#outline-wrap')]
+            .filter(function (el) { return el && !el.hidden; })
+            .map(function (el) { return el.getBoundingClientRect(); });
+          return boxes.some(function (r) { return r.width > 0 && r.left < frame.right && r.right > frame.left && r.top < frame.bottom && r.bottom > frame.top; });
+        })(),
+      };
+    })()`);
+    // the view keeps 12 px of padding on each side, plus the frame border
+    const ok = t.frameWidth >= t.previewWidth - 40
+      && t.frameBottom >= t.viewport - 60 && t.frameHeight >= 200
+      && t.tableWider && t.scrollsX && t.scrollsY && t.letterRowStuck && t.letters === 17 && !t.toolsOverlap;
+    return [ok, JSON.stringify(t)];
   } finally { await p.close(); }
 };
 

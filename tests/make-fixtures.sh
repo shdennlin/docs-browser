@@ -160,6 +160,16 @@ service:
   name: fixture
   port: 4747
 YAML
+# CSV table (PRD 7.4): a quoted comma, a tag that must stay text, and numbers to right-align.
+cat > docs/table.csv <<'CSV'
+name,qty,note
+widget,3,"<b>bold</b>"
+"a, b",4,plain
+CSV
+# A wide CSV (PRD 7.4): 16 columns and 40 rows, so the table is wider than the panel and scrolls inside its frame.
+{ printf 'c1'; for c in $(seq 2 16); do printf ',column %s' "$c"; done; echo
+  for r in $(seq 1 40); do printf '%s' "$r"; for c in $(seq 2 16); do printf ',%s' $((r * c)); done; echo; done
+} > docs/wide.csv
 cat > docs/code.md <<'MD'
 # Code sample
 

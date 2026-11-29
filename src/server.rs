@@ -389,7 +389,7 @@ async fn api_info(
         log_denied("missing-param", &method, &uri.to_string());
         return StatusCode::NOT_FOUND.into_response();
     };
-    let resolved = match state.resolver.resolve(input, Endpoint::Files) {
+    let resolved = match state.resolver.resolve(input, crate::resolve::info_endpoint(input)) {
         Ok(r) => r,
         Err(d) => {
             log_denied(d.reason(), &method, &uri.to_string());
