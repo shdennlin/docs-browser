@@ -157,8 +157,12 @@ def flatten(entries, prefix=""):
     return out
 
 
+# Unit tests that live in frontend/lib.test.js and run with node, not cargo.
+FRONTEND_UNIT_TESTS = {"UT-28", "UT-31", "UT-32"}
+
+
 def node_unit_test(ctx):
-    """UT-28 is a frontend unit test in frontend/lib.test.js, run with node (not cargo)."""
+    """The frontend unit tests (UT-28, UT-31, UT-32) are in frontend/lib.test.js, run with node (not cargo)."""
     n = ctx["id"].split("-")[1]
     r = sh("node --test frontend/lib.test.js", cwd=ROOT)
     ok = r.returncode == 0 and re.search(rf"ok \d+ - ut_{n} ", r.stdout) is not None
@@ -981,7 +985,7 @@ def ac_89(ctx):
         shutil.rmtree(base, ignore_errors=True)
     ok = (root_ok and url_ok and file_status == 200 and tree_has_dir and plain_ok
           and png_ok and json_ok
-          and svg[0] == 2 and "not a Markdown, HTML, image, PDF, JSON or YAML file" in svg[2]
+          and svg[0] == 2 and "not a Markdown, HTML, image, PDF, JSON, YAML or CSV file" in svg[2]
           and hidden[0] == 2 and "cannot open file" in hidden[2])
     return ok, (f"repo root={root_ok} url={url_ok} file={file_status} tree={tree_has_dir}; plain={plain_ok}; "
                 f"png opens={png_ok}; json opens={json_ok}; svg exit={svg[0]}; hidden exit={hidden[0]}")
@@ -1346,7 +1350,7 @@ def main():
     for ac_id, m in sel:
         fn = REGISTRY.get(ac_id)
         if fn is None and ac_id.startswith("UT-"):
-            fn = node_unit_test if ac_id == "UT-28" else cargo_unit_test
+            fn = node_unit_test if ac_id in FRONTEND_UNIT_TESTS else cargo_unit_test
         if fn is None:
             results.append((ac_id, m, "TODO", "not implemented in the runner yet"))
             continue

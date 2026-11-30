@@ -1465,10 +1465,9 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && !copyMenu.hidden) { setCopyMenuOpen(false); copyToggle.focus(); }
   });
-  copyMenu.addEventListener('click', function (e) {
-    var item = e.target.closest('button[data-copy]');
-    if (!item || item.disabled) return;
-    var text = copyValue(item.dataset.copy);
+  // Copies one of the five values and flashes the result on the toggle. The menu and the `c` key share it.
+  function copyChosen(kind) {
+    var text = copyValue(kind);
     if (text === null) return;
     setCopyMenuOpen(false);
     copyText(text).then(function () {
@@ -1480,6 +1479,12 @@
       clearTimeout(copyTimer);
       copyTimer = setTimeout(function () { copyToggle.classList.remove('copied'); copyToggle.textContent = '\u2750'; }, 1200);
     });
+  }
+
+  copyMenu.addEventListener('click', function (e) {
+    var item = e.target.closest('button[data-copy]');
+    if (!item || item.disabled) return;
+    copyChosen(item.dataset.copy);
   });
 
   // ------------------------------------------------------------ settings (PRD 5, Settings)
@@ -1722,7 +1727,7 @@
       case 'G': main.scrollTop = main.scrollHeight; break;
       case 'o': setPinned(!outlineWrap.classList.contains('pinned'), true); break;
       case 'd': switchTheme(effectiveDark() ? 'light' : 'dark', true); break;
-      case 'c': if (state.current) copyBtn.click(); break;
+      case 'c': if (state.current) copyChosen('name'); break;
       case '?': openShortcuts(); break;
       default: return;
     }
