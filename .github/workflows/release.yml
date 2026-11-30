@@ -45,7 +45,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           name="docs-browser-${TAG}-${TARGET}"
-          cp target/release/docs-browser "$name"
+          cp target/release/dbr "$name"
           shasum -a 256 "$name" > "$name.sha256"
           cat "$name.sha256"
 

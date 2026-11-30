@@ -1,6 +1,6 @@
 # docs-browser Makefile. `make help` lists targets.
 .DEFAULT_GOAL := help
-BIN := docs-browser
+BIN := dbr
 ARGS ?=
 
 -include Makefile.local

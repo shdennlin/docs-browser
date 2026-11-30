@@ -1,4 +1,4 @@
-//! docs-browser entry point (PRD 9): flags, exit codes, startup messages, signals.
+//! `dbr` entry point (PRD 9): flags, exit codes, startup messages, signals.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ const DEFAULT_PORT: u16 = 4747;
 const PORT_TRIES: u16 = 20;
 
 #[derive(Parser)]
-#[command(name = "docs-browser", version, about = "Zero-config local browser for project documentation")]
+#[command(name = "dbr", version, about = "Zero-config local browser for project documentation")]
 struct Cli {
     /// Directory to serve, or a Markdown/HTML file: its git repository (or folder) is served and the file opens
     #[arg(default_value = ".")]

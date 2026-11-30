@@ -74,7 +74,7 @@ def quiet(args):
 
 
 class Server:
-    """Starts the docs-browser binary on a test port and stops it afterwards."""
+    """Starts the dbr binary on a test port and stops it afterwards."""
 
     def __init__(self, binary, root, port, extra=None):
         self.binary, self.root, self.port, self.extra = binary, root, port, extra or []
@@ -190,6 +190,16 @@ def ac_32(ctx):
 
 
 # ---------------------------------------------------------------- M2
+@ac("AC-109")
+def ac_109(ctx):
+    """The command is `dbr` (PRD 9): it names itself `dbr` in --version and in the usage line."""
+    v = subprocess.run([ctx["bin"], "--version"], capture_output=True, text=True, timeout=8)
+    h = subprocess.run([ctx["bin"], "--help"], capture_output=True, text=True, timeout=8)
+    ok = (v.returncode == 0 and v.stdout.startswith("dbr ") and "Usage: dbr" in h.stdout
+          and os.path.basename(ctx["bin"]) == "dbr")
+    return ok, f"version={v.stdout.strip()!r} usage_ok={'Usage: dbr' in h.stdout} bin={os.path.basename(ctx['bin'])}"
+
+
 @ac("AC-01")
 def ac_01(ctx):
     srv = server(ctx)
@@ -1192,7 +1202,7 @@ def ac_64(ctx):
     missing = [f for f in flags if f not in h[1]]
     if "[default: 4747]" not in h[1]:
         missing.append("[default: 4747]")
-    return h[0] == 0 and v[0] == 0 and not missing and "docs-browser" in v[1], f"help exit={h[0]} missing={missing} version={v[1].strip()!r}"
+    return h[0] == 0 and v[0] == 0 and not missing and v[1].startswith("dbr "), f"help exit={h[0]} missing={missing} version={v[1].strip()!r}"
 
 
 @ac("AC-65")
@@ -1312,7 +1322,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--milestone", default="all")
     p.add_argument("--platform", default=sys.platform)
-    p.add_argument("--bin", default=os.path.join(ROOT, "target", "release", "docs-browser"))
+    p.add_argument("--bin", default=os.path.join(ROOT, "target", "release", "dbr"))
     p.add_argument("--chrome", default=None, help="Chrome binary for the browser checks")
     p.add_argument("--write-benchmark", action="store_true", help="AC-67: write docs/benchmark.md (macOS)")
     p.add_argument("--only", default="", help="comma-separated IDs to run (default: all rows of the milestone)")
@@ -1321,7 +1331,7 @@ def main():
     if not os.path.exists(FIXTURE_SITE):
         sh(["./tests/make-fixtures.sh"], cwd=ROOT)
     if not os.path.exists(args.bin):
-        if args.bin == os.path.join(ROOT, "target", "release", "docs-browser"):
+        if args.bin == os.path.join(ROOT, "target", "release", "dbr"):
             sh(["cargo", "build", "--release", "--quiet"], cwd=ROOT)
     args.bin = os.path.abspath(args.bin)
     ctx = {"bin": args.bin, "platform": args.platform, "servers": {}, "chrome": args.chrome,

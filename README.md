@@ -11,9 +11,9 @@ a file changes. One static binary, no configuration file, no network access need
 <sub>Screenshots use the fictional demo docs in `examples/demo-docs`. Light theme: [docs/images/screenshot-light.png](docs/images/screenshot-light.png). Regenerate with `docs-browser examples/demo-docs --port 4790` and `node tests/screenshot.mjs`.</sub>
 
 ```bash
-docs-browser .            # serve the current folder at http://127.0.0.1:4747 and open it
-docs-browser ./docs --port 8080    # the browser opens automatically; add --no-open to keep it closed
-docs-browser docs/notes.md  # serves the git repository that holds the file (or its folder) and opens that file
+dbr .            # serve the current folder at http://127.0.0.1:4747 and open it
+dbr ./docs --port 8080    # the browser opens automatically; add --no-open to keep it closed
+dbr docs/notes.md  # serves the git repository that holds the file (or its folder) and opens that file
 ```
 
 ## Install
@@ -30,13 +30,15 @@ From GitHub, pinned to a release tag:
 cargo install --locked --git https://github.com/shdennlin/docs-browser --tag v0.5.1
 ```
 
+The command it installs is `dbr` (the project and repository are still called docs-browser).
+
 `--locked` makes cargo use the committed `Cargo.lock`, which is what pins exact dependency versions.
 Supported platforms: macOS and Linux. Windows is not supported.
 
 ## Usage
 
 ```text
-docs-browser [OPTIONS] [DIRECTORY]
+dbr [OPTIONS] [DIRECTORY]
 
   --port <PORT>      TCP port, 0 asks the OS for a free one      [default: 4747, then the next free one]
   --host <HOST>      address to bind: an IP address or localhost [default: 127.0.0.1]
@@ -74,7 +76,7 @@ The server is read-only and meant for one person on one machine.
   JSON, YAML and CSV files are readable as text (CSV as a table) through the viewer, but a page cannot load
   them directly. When a previewed page tries to, the viewer shows a prompt and you can allow that one file
   until the server stops (nothing is saved to disk). These files often hold credentials or personal data, so
-  keep secrets out of folders you open with docs-browser.
+  keep secrets out of folders you open with dbr.
 - HTML files run inside a sandboxed `<iframe>` without `allow-same-origin`, and every `/files/*` response also
   carries `Content-Security-Policy: sandbox`, so a page cannot read your other files through the server.
   Because of that, JavaScript in a previewed page cannot `fetch()` your local files. The one exception is a

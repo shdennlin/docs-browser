@@ -39,8 +39,8 @@ for d in range(60):
     for i in range(1000):
         open(f"/tmp/big/d{d:02d}/f{i:04d}.md", "w").write("# f\n")
 PY
-    /tmp/target/release/docs-browser tests/fixtures/site --no-open --port 4100 2>/tmp/s1.err &
-    /tmp/target/release/docs-browser /tmp/big --no-open --port 4102 2>/tmp/s2.err &
+    /tmp/target/release/dbr tests/fixtures/site --no-open --port 4100 2>/tmp/s1.err &
+    /tmp/target/release/dbr /tmp/big --no-open --port 4102 2>/tmp/s2.err &
     echo "rustc: $(rustc --version)  uname: $(uname -sr)" > /tmp/info
     wait
   ' >/dev/null
@@ -55,7 +55,7 @@ echo "container: $(docker exec "$name" cat /tmp/info)"
 main_ids="$(echo "$ids" | tr ',' '\n' | grep -v '^AC-14b$' | paste -sd, -)"
 # Fixture edits and server restarts for the live-reload checks happen inside the container.
 node "$root/tests/browser.mjs" --base http://127.0.0.1:4100 --ids "$main_ids" \
-  --docker "$name" --croot /tmp/work/tests/fixtures/site --cbin /tmp/target/release/docs-browser > /tmp/linux-browser-main.json
+  --docker "$name" --croot /tmp/work/tests/fixtures/site --cbin /tmp/target/release/dbr > /tmp/linux-browser-main.json
 node "$root/tests/browser.mjs" --base http://127.0.0.1:4102 --ids AC-14b > /tmp/linux-browser-big.json
 python3 - <<'PY'
 import json
