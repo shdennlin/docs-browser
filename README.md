@@ -71,11 +71,15 @@ The server is read-only and meant for one person on one machine.
   folder, and case variants such as `Node_Modules` are refused with a plain 404.
 - `.git`, `node_modules`, `dist`, `build` and `.cache` are never served. Dot-prefixed files are hidden unless
   you pass `--include-hidden`. File types outside the whitelist (for example `.env`, `.txt`) are never served.
-  JSON and YAML files are readable as text through the viewer, but the page cannot load them directly. They
-  often hold credentials, so keep secrets out of folders you open with docs-browser.
+  JSON, YAML and CSV files are readable as text (CSV as a table) through the viewer, but a page cannot load
+  them directly. When a previewed page tries to, the viewer shows a prompt and you can allow that one file
+  until the server stops (nothing is saved to disk). These files often hold credentials or personal data, so
+  keep secrets out of folders you open with docs-browser.
 - HTML files run inside a sandboxed `<iframe>` without `allow-same-origin`, and every `/files/*` response also
   carries `Content-Security-Policy: sandbox`, so a page cannot read your other files through the server.
-  Because of that, JavaScript in a previewed page cannot `fetch()` your local files.
+  Because of that, JavaScript in a previewed page cannot `fetch()` your local files. The one exception is a
+  JSON, YAML or CSV file next to the page: its `fetch()` works only after you click `Allow this file` in the
+  prompt, and only for that file.
 - Markdown cannot contain raw HTML, links with schemes other than `http`, `https` and `mailto` are inert,
   and Mermaid runs in strict mode.
 
