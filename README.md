@@ -27,7 +27,7 @@ cargo install --locked --path .
 From GitHub, pinned to a release tag:
 
 ```bash
-cargo install --locked --git https://github.com/shdennlin/docs-browser --tag v0.5.1
+cargo install --locked --git https://github.com/shdennlin/docs-browser --tag v0.6.0
 ```
 
 The command it installs is `dbr` (the project and repository are still called docs-browser).
