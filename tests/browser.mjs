@@ -940,16 +940,24 @@ checks['AC-78'] = async (cdp) => {
     const htmlShown = await q("!document.getElementById('copy-wrap').hidden");
     // the tools do not overlap the outline button (a file with headings)
     await p.goto('/?file=docs/code.md'); await p.ready();
-    // both axes: the copy toggle is in the tab bar, the outline toggle floats below it
+    // both axes: the copy toggle and the outline toggle are side by side in the tab bar
     const rects = await q("(function(){var a=document.getElementById('copy-wrap').getBoundingClientRect();var b=document.getElementById('outline-toggle').getBoundingClientRect();return {copy:[a.left,a.top,a.right,a.bottom],outline:[b.left,b.top,b.right,b.bottom],outlineShown:!document.getElementById('outline-wrap').hidden}})()");
     const overlap = rects.outlineShown && !(rects.copy[2] <= rects.outline[0] || rects.outline[2] <= rects.copy[0] || rects.copy[3] <= rects.outline[1] || rects.outline[3] <= rects.copy[1]);
     const inTabbar = await q("!!document.querySelector('#tabbar #copy-wrap')"); // the toggle sits in the tab bar
+    // the outline button sits in the tab bar too, so it is above the preview and covers none of its text or tables
+    const outlineBar = await q("(function(){var t=document.getElementById('outline-toggle').getBoundingClientRect();var bar=document.getElementById('tabbar').getBoundingClientRect();var pv=document.getElementById('preview').getBoundingClientRect();var hit=document.elementFromPoint((t.left+t.right)/2,(t.top+t.bottom)/2);return {inBar:!!document.querySelector('#tabbar #outline-wrap'),insideBar:t.top>=bar.top&&t.bottom<=bar.bottom,abovePreview:t.bottom<=pv.top,hitIsToggle:hit===document.getElementById('outline-toggle'),fixed:getComputedStyle(document.getElementById('outline-wrap')).position}})()");
+    // pinned, the list opens below the bar inside the window
+    await q("document.getElementById('outline-toggle').click(); true"); await sleep(120);
+    const listOpen = await q("(function(){var o=document.getElementById('outline');var r=o.getBoundingClientRect();return {shown:getComputedStyle(o).display!=='none',right:r.right<=innerWidth,top:r.top>=document.getElementById('tabbar').getBoundingClientRect().bottom,items:o.querySelectorAll('a').length}})()");
+    await q("document.getElementById('outline-toggle').click(); true"); await sleep(60);
     const ok = inTabbar === true && hiddenWithoutFile === true && shown === true && menuClosed === true
       && labels.join('|') === 'Copy file name|Copy relative file path|Copy relative folder path|Copy full path|Copy full folder path'
       && opened === true && copied.length === 1 && copied[0] === 'rel.md' && closedAfter === true
       && after.text === '✓' && after.cls.includes('copied') && !reset.cls.includes('copied') && reset.text !== '✓'
-      && escClosed === true && outsideClosed === true && htmlShown === true && overlap === false;
-    return [ok, JSON.stringify({ hiddenWithoutFile, shown, labels, opened, copied, closedAfter, after, reset, escClosed, outsideClosed, htmlShown, overlap, rects })];
+      && escClosed === true && outsideClosed === true && htmlShown === true && overlap === false
+      && outlineBar.inBar === true && outlineBar.insideBar === true && outlineBar.abovePreview === true && outlineBar.hitIsToggle === true && outlineBar.fixed !== 'fixed'
+      && listOpen.shown === true && listOpen.right === true && listOpen.top === true && listOpen.items > 0;
+    return [ok, JSON.stringify({ hiddenWithoutFile, shown, labels, opened, copied, closedAfter, after, reset, escClosed, outsideClosed, htmlShown, overlap, rects, outlineBar, listOpen })];
   } finally { await p.close(); }
 };
 

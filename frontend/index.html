@@ -49,6 +49,10 @@
     <div id="content">
       <div id="tabbar">
         <div id="tabs" role="tablist" aria-label="Open files" hidden></div>
+        <div id="outline-wrap" hidden>
+          <button id="outline-toggle" type="button" aria-label="Outline" aria-pressed="false" title="Outline (click to pin)">&#9776;</button>
+          <nav id="outline" aria-label="Outline"></nav>
+        </div>
         <div id="copy-wrap" hidden>
           <button id="copy-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Copy a name or path" title="Copy a name or path">&#10064;</button>
           <div id="copy-menu" role="menu" hidden>
@@ -106,12 +110,6 @@
         </table>
         <p class="settings-note">Single keys work when no text field has focus.</p>
       </div>
-    </div>
-    <div id="top-tools">
-  <div id="outline-wrap" hidden>
-      <button id="outline-toggle" type="button" aria-label="Outline" aria-pressed="false" title="Outline (click to pin)">&#9776;</button>
-      <nav id="outline" aria-label="Outline"></nav>
-    </div>
     </div>
   </div>
   <script src="/vendor/markdown-it.umd.min.js"></script>
