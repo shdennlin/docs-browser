@@ -9,6 +9,11 @@ keywords = ["markdown", "docs", "preview", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 exclude = ["/tests/fixtures", "/.claude", "/target"]
 
+# The command is `dbr`; the package, the repository and the library keep the name docs-browser (PRD 9).
+[[bin]]
+name = "dbr"
+path = "src/main.rs"
+
 [dependencies]
 axum = "0.8.9"
 clap = { version = "4.6.9", features = ["derive"] }

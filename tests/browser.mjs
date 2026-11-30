@@ -20,7 +20,7 @@ const ROOT = opt('--root', '');
 const BIN = opt('--bin', '');
 const DOCKER = opt('--docker', '');
 const CROOT = opt('--croot', '/tmp/work/tests/fixtures/site');
-const CBIN = opt('--cbin', '/tmp/target/release/docs-browser');
+const CBIN = opt('--cbin', '/tmp/target/release/dbr');
 const fx = (rel) => `${DOCKER ? CROOT : ROOT}/${rel}`;
 const ops = DOCKER ? {
   read: (p) => spawnSync('docker', ['exec', DOCKER, 'cat', p], { encoding: 'utf8' }).stdout,
@@ -55,7 +55,7 @@ async function withEdit(rel, edit, fn) {
 function startServer(port) {
   if (DOCKER) {
     spawnSync('docker', ['exec', '-d', DOCKER, CBIN, CROOT, '--port', String(port), '--no-open']);
-    return { stop: () => { spawnSync('docker', ['exec', DOCKER, 'pkill', '-INT', '-f', `docs-browser.*--port ${port}`]); } };
+    return { stop: () => { spawnSync('docker', ['exec', DOCKER, 'pkill', '-INT', '-f', `dbr.*--port ${port}`]); } };
   }
   const proc = spawn(BIN, [ROOT, '--port', String(port), '--no-open'], { stdio: 'ignore' });
   return { stop: () => proc.kill('SIGINT') };

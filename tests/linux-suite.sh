@@ -29,6 +29,6 @@ exec docker run --rm --shm-size=1g --sysctl net.ipv4.ip_unprivileged_port_start=
         cargo build --release --quiet 2>&1 | grep -E \"^error\" || true
         make test > /tmp/make-test.txt 2>&1 && echo \"make test exit=0\" || echo \"make test exit=\$?\"
         grep -E \"test result: ok. [0-9]+ passed|vendor selftest|^# (pass|fail)\" /tmp/make-test.txt
-        python3 tests/suite.py --milestone all --platform linux --bin /tmp/target/release/docs-browser --chrome /usr/bin/chromium
+        python3 tests/suite.py --milestone all --platform linux --bin /tmp/target/release/dbr --chrome /usr/bin/chromium
       "
   '

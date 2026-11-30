@@ -48,7 +48,8 @@
 | v1.4.38 (2026-11-25) | A status bar under the preview shows the created and modified times and, inside a git repository, the branch, the last commit of the file and whether it has uncommitted changes, from the new `GET /api/info` (7.3, 11; AC-87, UT-19, UT-20); the diagram's full-screen button is a text glyph instead of an `<svg>` (7.4; fixes AC-04); AC-71 follows the dark accents |
 | v1.4.39 (2026-11-25) | Release 0.3.0: includes v1.4.34 to v1.4.38 (dark Mermaid accents, full-screen Mermaid viewer, version in the footer, file information bar). Security: `GET /api/info` no longer runs `git status`, which executes a repository's configured clean filters; `dirty` is computed with filter-free commands (UT-21). `Cargo.toml` and the README install tag updated ; the Linux container suite passes all 108 rows |
 | v1.4.40 (2026-11-25) | `--open` is the default (`--no-open` turns it off); without `--port`, a busy 4747 moves to the next free port from 4748 to 4766 with a note, an explicit busy port is still an error (9, 9.1; AC-64, AC-88, UT-22); the tests pass `--no-open` |
-| v1.4.41 (2026-11-25) | `docs-browser <file.md>` serves the nearest enclosing git repository (or the file's folder), opens that file with `?file=`, and prints the root and the URL (9, 9.1; AC-60, AC-89, UT-23, UT-24) |
+| v1.4.41 (2026-11-25) | `dbr <file.md>` serves the nearest enclosing git repository (or the file's folder), opens that file with `?file=`, and prints the root and the URL (9, 9.1; AC-60, AC-89, UT-23, UT-24) |
+| v1.4.63 (2026-11-30) | The command is renamed from `docs-browser` to the short `dbr`: one binary (`[[bin]] name = "dbr"` in `Cargo.toml`), the clap name, the Makefile, the release workflow and the test scripts follow. The package, the repository, the library (`docs_browser`) and the `docs-browser.*` `localStorage` keys keep their names, so saved tabs, folders and favorites survive (9, 10.6; AC-64, AC-109) |
 | v1.4.62 (2026-11-30) | Security review of v1.4.61: a refused data file raises the prompt only for a request with `Origin: null` (a `fetch` from a sandboxed page, measured in Chromium); an image, a link or a request without `Origin` is refused quietly. The prompt no longer says which page asked (7.4, R5; AC-107, AC-108, UT-35) |
 | v1.4.61 (2026-11-29) | A page that asks `/files/*` for a data file (JSON, YAML, CSV) is refused as before, but the viewer now shows a prompt and the user can allow that one file until the server stops: new `GET /api/denied` and `POST /api/allow`, an SSE `denied` event (7.4, 11, R5; AC-107, UT-33, UT-34) |
 | v1.4.60 (2026-11-29) | The copy menu button moves from the floating tool group to the right end of the tab bar (`#tabbar`), so the CSV view no longer reserves a right gutter (7.4; AC-78, AC-105) |
@@ -90,7 +91,7 @@ The tool scans a target directory and provides:
 Primary use case:
 
 ```bash
-docs-browser .
+dbr .
 ```
 
 Then open `http://127.0.0.1:4747` (the exact URL is printed at startup). The default port is 4747 because 3000 and the other usual dev-server ports are often taken; `--port` overrides it.
@@ -188,8 +189,8 @@ The MVP does not provide:
 ### Start server
 
 ```bash
-docs-browser .
-docs-browser ./docs --port 8080
+dbr .
+dbr ./docs --port 8080
 ```
 
 ### UI
@@ -344,7 +345,7 @@ The top of the file list has a search box with a `Names` / `Contents` switch ins
 - Each folder has a small icon, closed or open: the Material Icon Theme `folder-base` and `folder-open` icons from `frontend/icons/`, shown as the folder's background (AC-75).
 
 - **File information:** a thin bar under the preview (hidden while no file is open) shows `Created <date time>` and `Modified <n minutes ago>` (the tooltip is the full time) and, at the right, for a file inside a git repository: `⎇ <branch>`, `Committed <ago> · <short hash>` with the commit subject, or `Not committed yet`, and `● uncommitted changes` when the file differs from its last commit. `Created` is the file system's birth time and is left out where it is not available; it is the time the file appeared on this computer, so a freshly cloned or synced file shows that day, not the day it was written. The bar is filled again after every reload caused by a change on disk. It appears for Markdown and HTML pages alike. On a loopback bind the bar also has an `Open in VS Code` link (`vscode://file/<absolute path>`, percent-encoded per path segment); the server sends the absolute path in `/api/info` (`absolutePath`) only when bound to loopback, so a non-loopback bind shows no link (AC-93, AC-94).
-- **Version:** the bar at the bottom of the file list shows `v` and the version of the running server (for example `v0.2.0`) at its right end, in small muted text; the tooltip is `docs-browser v0.2.0`. An untagged build also shows its short commit hash after the version (`v0.4.0 · e708566`, tooltip `(build e708566)`); a tagged build shows the version only (`/api/version` returns `build`, null for a tagged build). It comes from `GET /api/version`, so after an upgrade a page left open shows the new number only once it is reloaded.
+- **Version:** the bar at the bottom of the file list shows `v` and the version of the running server (for example `v0.2.0`) at its right end, in small muted text; the tooltip is `dbr v0.2.0`. An untagged build also shows its short commit hash after the version (`v0.4.0 · e708566`, tooltip `(build e708566)`); a tagged build shows the version only (`/api/version` returns `build`, null for a tagged build). It comes from `GET /api/version`, so after an upgrade a page left open shows the new number only once it is reloaded.
 
 ### 7.4 Outline and settings
 
@@ -436,10 +437,10 @@ A `tree` event is emitted only **after** the new tree has been swapped in, so a 
 ## 9. CLI
 
 ```bash
-docs-browser [directory]
+dbr [directory]
 ```
 
-`directory` defaults to `.`.
+`directory` defaults to `.`. The command is `dbr`; the project, the package and the repository are still called docs-browser, and there is no `docs-browser` command (AC-109).
 
 Options: `<path>` is a directory (default `.`) or a Markdown/HTML file (see 9.1), `--port <N>` (default 4747, see 9.1), `--host <ADDR>` (default `127.0.0.1`), `--no-open`, `--include-hidden`, `--ignore <NAME>` (repeatable), `--verbose` (alias `-v`), `--help`, `--version`. `--open` is still accepted (hidden) for earlier scripts.
 
@@ -481,7 +482,7 @@ The deliverable is a **single self-contained binary**, no runtime dependencies:
 
 ```bash
 cargo install --locked --git <repo> --tag vX.Y.Z    # `cargo install --locked docs-browser` only if the crate name is free (§15)
-docs-browser .
+dbr .
 ```
 
 ### 10.1 Crates
@@ -571,6 +572,7 @@ docs-browser/
 ### 10.6 Release and rollback
 
 - Ships as a git tag; users install with `cargo install --locked --git <repo> --tag vX.Y.Z`. `--locked` makes cargo honour the committed `Cargo.lock`, which is what pins exact versions; the requirements in `Cargo.toml` pin only the minor version.
+- The installed command is `dbr` from the first release that includes v1.4.63. A tag before that installs `docs-browser`; installing a newer tag does not remove it, so after the upgrade an old `docs-browser` can remain in cargo's bin folder next to `dbr` until it is deleted by hand. The release assets keep the names `docs-browser-<tag>-<target>` and contain the `dbr` program.
 - There is no server-side state and no migration.
 - **Rollback trigger:** any failure in the smoke subset (AC-01, AC-07a, AC-20, AC-21, AC-25) run against the tagged build. **Rollback** is installing the previous tag.
 - Prebuilt cross-platform binaries are future work (§14).
@@ -741,7 +743,7 @@ Two kinds of checks:
 - **UT-nn** are unit or library tests, run with `cargo test` or `node --test`. They need no running server.
 - **AC-nn** are system-level checks against a running binary (`curl`, browser). Each AC names the **milestone that delivers it** in the `M` column. A browser check is a manual assertion with the expected result stated; T-3.4 tries to automate them with headless Chrome.
 
-`BASE` is `http://127.0.0.1:4100`, started with `docs-browser tests/fixtures/site --port 4100` unless stated.
+`BASE` is `http://127.0.0.1:4100`, started with `dbr tests/fixtures/site --port 4100` unless stated.
 
 **Linux runs** (measured in `docs/spikes/host-dependent-acs.md`): run the binary in a Docker container (`rust:1`) on the container's own filesystem, not a bind mount (a macOS folder mounted into a container stays case-insensitive and has no native inotify). Use `docker run --network host`, so the server stays bound to `127.0.0.1` and the Mac's Chrome can reach it with `Host: 127.0.0.1:<port>`; `-p` publishing does not reach a loopback-bound server. The image has no `lsof`, `ss` or `netstat`. The runner is `python3 tests/suite.py`; it prints one `ID | M | status | note` row per criterion on each platform.
 
@@ -784,6 +786,7 @@ site/
 
 | ID | M | Requirement | Verification | Expected |
 |---|---|---|---|---|
+| AC-109 | M2 | §9 command name | `dbr --version`; `dbr --help` | Exit `0`; the version line starts `dbr `; the usage line starts `Usage: dbr`; the binary under test is named `dbr` |
 | AC-01 | M2 | §9 start | Start; `curl -s -o /dev/null -w '%{http_code}' $BASE/` | `200` within 2 s; stderr's first line starts `Serving ` and contains the canonical root and `http://127.0.0.1:4100` |
 | AC-02 | M2 | §7 tree | `curl -s $BASE/api/tree` | Contains `README.md`, `docs/architecture.md`, `docs/中文 筆記.md`, `docs/flow.html`, `.hidden` absent; no `.env`, `.git`, `node_modules`, `notes.txt`, `link-out`, `evil`, `public`, `loop/self`; `link-in/architecture.md` present; directories before files; folders without supported files absent |
 | AC-03a | M2 | §11 Markdown API | `curl -si "$BASE/api/file?path=README.md"` | `200`, `text/plain; charset=utf-8`, body equals the file |
@@ -841,7 +844,7 @@ site/
 | AC-26a | M2 | §12.1 Host/Origin | `curl -s -o /dev/null -w '%{http_code}'` on `$BASE/api/tree` with: `-H 'Host: evil.example:4100'`; `-H 'Host: 127.0.0.2:4100'`; `-H 'Origin: http://evil.example'`; no extra headers | `403`; `403`; `403`; `200`. A `403` response also carries `x-content-type-options: nosniff` and `cache-control: no-store`. With `Origin: null`: `/api/tree` gives `403`, `GET /files/docs/style.css` gives `200`, `POST` to it gives `403` (D11) |
 | AC-26b | M4 | §12.1 events | `curl -s -o /dev/null -w '%{http_code}' -H 'Origin: http://evil.example' $BASE/api/events`, and the same with `-H 'Origin: null'` | `403`; `403` (D11 does not cover the event stream) |
 | AC-26c | M5 | §12.1 non-loopback | Start with `--host 0.0.0.0` on a port of its own (the runner uses 4118: 4101 is held by the AC-25 server for the whole run); `curl -H 'Host: anything:<port>'` (no Origin) then `curl -H 'Host: a:<port>' -H 'Origin: http://b:<port>'` | `200`; `403` |
-| AC-27 | M5 | §9.2 warning | `docs-browser tests/fixtures/site --host 0.0.0.0 --port <port>` (the runner uses 4119) | stderr contains `WARNING` and `exposes`; listens on the wildcard address (`0.0.0.0:<port>` or `*:<port>`); process keeps running |
+| AC-27 | M5 | §9.2 warning | `dbr tests/fixtures/site --host 0.0.0.0 --port <port>` (the runner uses 4119) | stderr contains `WARNING` and `exposes`; listens on the wildcard address (`0.0.0.0:<port>` or `*:<port>`); process keeps running |
 | AC-28 | M2 | §12.1 default bind | `tests/listening.sh 4100` (uses `lsof`; falls back to `/proc/net/tcp` where `lsof` is absent, as in the Linux image) | `127.0.0.1:4100` only |
 | AC-29 | M2 | §11 methods | `curl -s -o /dev/null -w '%{http_code}' -X POST $BASE/api/file`; `-X PUT $BASE/files/x` | `405`; `405` |
 | AC-30 | M2 | §11 CORS | `curl -sI -H 'Origin: http://localhost:9' $BASE/files/docs/style.css \| grep -ic access-control` | `0` |
@@ -879,19 +882,19 @@ site/
 
 | ID | M | Requirement | Verification | Expected |
 |---|---|---|---|---|
-| AC-60 | M5 | §9.1 bad dir | `docs-browser /no/such/dir; echo $?`; `docs-browser <dir with mode 000>; echo $?` (skipped when running as root) | stderr `error: directory not found: ...` / `cannot read directory`; exit `2` for both (a file argument is AC-89) |
+| AC-60 | M5 | §9.1 bad dir | `dbr /no/such/dir; echo $?`; `dbr <dir with mode 000>; echo $?` (skipped when running as root) | stderr `error: directory not found: ...` / `cannot read directory`; exit `2` for both (a file argument is AC-89) |
 | AC-61 | M5 | §9.1 port busy | Start two instances on port 4100 | Second prints `error: cannot bind 127.0.0.1:4100: ...`; exit `1` |
-| AC-62 | M5 | §9.1 `--port 0` | `docs-browser tests/fixtures/site --port 0` | Startup line shows a non-zero port that answers `200` |
+| AC-62 | M5 | §9.1 `--port 0` | `dbr tests/fixtures/site --port 0` | Startup line shows a non-zero port that answers `200` |
 | AC-63 | M5 | §9.1 `--open` | macOS: run with `--open`; the runner does this only when `DOCS_BROWSER_SUITE_OPEN=1` is set, because it opens a real tab. Linux container (no desktop): run with `--open` | macOS: the OS accepts the request to open `http://127.0.0.1:<port>/` (no `warning:` on stderr) and the server answers `200`. Linux: stderr contains `warning: could not open a browser for http://127.0.0.1:<port>/` and the server still answers `200` |
-| AC-64 | M5 | §9 help/version | `docs-browser --help`; `--version` | Exit `0`; help lists `--port` (with `[default: 4747]`), `--host`, `--no-open`, `--include-hidden`, `--verbose` |
+| AC-64 | M5 | §9 help/version | `dbr --help`; `--version` | Exit `0`; help lists `--port` (with `[default: 4747]`), `--host`, `--no-open`, `--include-hidden`, `--verbose` |
 | AC-65 | M5 | §9.1 zero config | Run AC-01 with `HOME=$(mktemp -d)` and an empty cwd | Passes |
 | AC-66 | M5 | §9.3 logging | Run AC-20's requests with and without `--verbose` | `denied:` lines in both; per-request lines only with `--verbose` |
 | AC-67 | M5 | §3.1 targets | Benchmark (T-5.4) on the §3.1 workload | Measured values recorded in the repository; misses listed |
 | AC-68 | M5 | §9.1 wildcard open | macOS: `--host 0.0.0.0 --open` (same opt-in as AC-63). Linux container: same flags. The URL itself is also covered by the unit test `browse_url_never_uses_a_wildcard_address` | macOS: no `warning:` and the server answers `200`. Linux: the warning names `http://127.0.0.1:<port>/`, never `0.0.0.0` |
-| AC-69 | M5 | §9.1 bind errors | macOS: `docs-browser . --port 80` as an unprivileged user. Linux: the same inside a container started with `--user 1000 --sysctl net.ipv4.ip_unprivileged_port_start=1024` (without the sysctl, Docker allows the bind, measured) | `error: cannot bind ...`; exit `1` |
-| AC-88 | M5 | §9.1 default port fallback | Hold `127.0.0.1:4747` with a listener; run `docs-browser tests/fixtures/site` (no `--port`); then `docs-browser tests/fixtures/site --port 4747` | The startup line shows a port from 4748 to 4766 that answers `200`; stderr has `note: port 4747 is busy, using`; the explicit busy port exits `1` with `error: cannot bind 127.0.0.1:4747` |
-| AC-89 | M5 | §9.1 file argument | Make a folder `repo/.git`, `repo/sub dir/中文 note.md`, `repo/.secret.md` and a folder `plain/` with `p.md` and `p.png`. Also `plain/p.json` and `plain/p.svg`. Run `docs-browser repo/sub dir/中文 note.md --port 0`; `docs-browser plain/p.md --port 0`; `docs-browser plain/p.png --port 0`; `docs-browser plain/p.json --port 0`; `docs-browser plain/p.svg`; `docs-browser repo/.secret.md` | Repo case: the `Serving` line shows `repo`, the `Opening` line has `?file=sub%20dir/%E4%B8%AD%E6%96%87%20note.md`, `/api/file` for that path answers `200`, `/api/tree` lists `sub dir`. Plain case: the root is `plain` and the URL has `?file=p.md`. `p.png` and `p.json` print `Opening` with `?file=p.png` and `?file=p.json`; `p.svg` exits `2` with `not a Markdown, HTML, image, PDF, JSON or YAML file`; the hidden file exits `2` with `cannot open file` |
-| AC-91 | M5 | §9.1 `--ignore` | `docs-browser base --port 0 --ignore drafts --ignore private`, where `base` holds `drafts/a.md`, `docs/drafts/b.md`, `docs/drafts-old/c.md`, `docs/keep.md`, `private/p.md`, `node_modules/x.md`; then `docs-browser base --ignore a/b` and `docs-browser base --ignore ""` | `/api/file` for `drafts/a.md`, `docs/drafts/b.md` and `private/p.md` answers `404`; `docs/keep.md` answers `200`; `/api/tree` lists `drafts-old` and not `node_modules`; the two invalid names exit `2` |
+| AC-69 | M5 | §9.1 bind errors | macOS: `dbr . --port 80` as an unprivileged user. Linux: the same inside a container started with `--user 1000 --sysctl net.ipv4.ip_unprivileged_port_start=1024` (without the sysctl, Docker allows the bind, measured) | `error: cannot bind ...`; exit `1` |
+| AC-88 | M5 | §9.1 default port fallback | Hold `127.0.0.1:4747` with a listener; run `dbr tests/fixtures/site` (no `--port`); then `dbr tests/fixtures/site --port 4747` | The startup line shows a port from 4748 to 4766 that answers `200`; stderr has `note: port 4747 is busy, using`; the explicit busy port exits `1` with `error: cannot bind 127.0.0.1:4747` |
+| AC-89 | M5 | §9.1 file argument | Make a folder `repo/.git`, `repo/sub dir/中文 note.md`, `repo/.secret.md` and a folder `plain/` with `p.md` and `p.png`. Also `plain/p.json` and `plain/p.svg`. Run `dbr repo/sub dir/中文 note.md --port 0`; `dbr plain/p.md --port 0`; `dbr plain/p.png --port 0`; `dbr plain/p.json --port 0`; `dbr plain/p.svg`; `dbr repo/.secret.md` | Repo case: the `Serving` line shows `repo`, the `Opening` line has `?file=sub%20dir/%E4%B8%AD%E6%96%87%20note.md`, `/api/file` for that path answers `200`, `/api/tree` lists `sub dir`. Plain case: the root is `plain` and the URL has `?file=p.md`. `p.png` and `p.json` print `Opening` with `?file=p.png` and `?file=p.json`; `p.svg` exits `2` with `not a Markdown, HTML, image, PDF, JSON or YAML file`; the hidden file exits `2` with `cannot open file` |
+| AC-91 | M5 | §9.1 `--ignore` | `dbr base --port 0 --ignore drafts --ignore private`, where `base` holds `drafts/a.md`, `docs/drafts/b.md`, `docs/drafts-old/c.md`, `docs/keep.md`, `private/p.md`, `node_modules/x.md`; then `dbr base --ignore a/b` and `dbr base --ignore ""` | `/api/file` for `drafts/a.md`, `docs/drafts/b.md` and `private/p.md` answers `404`; `docs/keep.md` answers `200`; `/api/tree` lists `drafts-old` and not `node_modules`; the two invalid names exit `2` |
 | AC-95 | M3 | §7.3, §7.4 images and PDF | Browser `/`: read the type icons of `docs/pic.png` and `docs/doc.pdf` (tooltips `Image` and `PDF`); then `/?file=docs/pic.png` and `/?file=docs/doc.pdf` | The badges read `IMG` and `PDF`; the image loads with natural width `1` from `/files/docs/pic.png`; the PDF is an `iframe.pdf-frame` with `src` `/files/docs/doc.pdf` in a wide panel; the file information bar is shown for both |
 | AC-96 | M3 | §7.1, §7.4 listing and serving of images and PDF | `GET /files/docs/doc.pdf` and `/files/docs/pic.png`; `GET /api/tree`; `GET /api/file?path=docs/doc.pdf` on the site fixture | The PDF answers `200`, `application/pdf` and the `/files/*` sandbox header; the PNG answers `200` `image/png`; the tree lists `pic.png` and `doc.pdf` and not `diagram.svg`; `/api/file` does not answer `200` for the PDF |
 | AC-92 | M3 | §7.3 remembered folders | Browser `/`: clear the `docs-browser.expanded.*` keys; open `docs`; reload. Then store `docs` and `gone/folder` under the same key and reload. Then set another root's key; then `Reset to defaults` | After the reload `docs` is open; the stored list keeps only `docs`; the other root's key is untouched by this page; `Reset to defaults` removes every key and leaves no folder open |
@@ -989,7 +992,7 @@ Case-variant inputs in UT-01 to UT-07 are portable only as "denied": on macOS th
 | §7.1 visibility, whitelist, case | AC-25, AC-33, AC-34, AC-36, UT-04 to UT-06 |
 | §8 live reload | AC-43 to AC-48, AC-50 to AC-57, UT-12 to UT-16 |
 | §8.5 failures | AC-52, UT-14 |
-| §9 CLI | AC-60 to AC-69, AC-01, AC-27 |
+| §9 CLI | AC-60 to AC-69, AC-01, AC-27, AC-109 |
 | §9.3 logging | AC-37, AC-66 |
 | §11 API shape, headers, status | AC-03a, AC-08, AC-11, AC-12a, AC-29, AC-30, AC-35 |
 | §12.1 Host/Origin | AC-26a/b/c |
