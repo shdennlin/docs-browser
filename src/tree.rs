@@ -4,7 +4,8 @@
 //! dangling or invisible one is skipped, and a directory symlink that points at the current
 //! directory or one of its ancestors (a cycle) is omitted.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,9 @@ pub struct TreeEntry {
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<TreeEntry>,
+    /// Git ignores this entry, or a folder it is in (PRD 7.3): the viewer shows it in gray.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ignored: bool,
 }
 
 /// Snapshot record of a visible, whitelisted file.
@@ -78,8 +82,9 @@ pub fn scan_with_limits(resolver: &Resolver, max_entries: usize, max_depth: usiz
         aliases: HashMap::new(),
     };
     let root = resolver.root().to_path_buf();
+    let scope = GitScope { prefix: String::new(), ignored: Rc::new(crate::info::ignored_paths(&root)) };
     let mut chain = vec![root.clone()];
-    let entries = scanner.scan_dir(&root, "", &root, &mut chain, 0);
+    let entries = scanner.scan_dir(&root, "", &root, &mut chain, 0, false, &scope);
     TreeState {
         entries,
         index: scanner.index,
@@ -98,10 +103,31 @@ struct Scanner<'a> {
     aliases: HashMap<String, Vec<String>>,
 }
 
+/// The git repository that governs a folder of the tree (PRD 7.3): the ignore set of `ignored` is relative
+/// to the listed folder `prefix` (empty for the served root).
+struct GitScope {
+    prefix: String,
+    ignored: Rc<HashSet<String>>,
+}
+
+impl GitScope {
+    /// Whether git ignores the listed path `listed` under this scope.
+    fn ignores(&self, listed: &str) -> bool {
+        let rel = if self.prefix.is_empty() {
+            Some(listed)
+        } else {
+            listed.strip_prefix(self.prefix.as_str()).and_then(|r| r.strip_prefix('/'))
+        };
+        rel.map_or(false, |r| self.ignored.contains(r))
+    }
+}
+
 impl Scanner<'_> {
     /// `read_from` is the lexical path to read (may go through a symlink); `canonical_dir` is the
     /// canonical path of that directory; `chain` holds the canonical paths of the directories on the
-    /// current descent.
+    /// current descent. `in_ignored` is true inside a folder git ignores; `scope` is the repository
+    /// that governs this folder (a nested `.git` starts a new one).
+    #[allow(clippy::too_many_arguments)]
     fn scan_dir(
         &mut self,
         read_from: &Path,
@@ -109,6 +135,8 @@ impl Scanner<'_> {
         canonical_dir: &Path,
         chain: &mut Vec<PathBuf>,
         depth: usize,
+        in_ignored: bool,
+        scope: &GitScope,
     ) -> Vec<TreeEntry> {
         let Ok(read_dir) = fs::read_dir(read_from) else {
             return Vec::new();
@@ -142,6 +170,7 @@ impl Scanner<'_> {
             if !visible(Path::new(&listed), include_hidden, ignored) {
                 continue;
             }
+            let git_ignored = in_ignored || scope.ignores(&listed);
 
             // Work out the canonical target and whether it is a directory.
             let (canonical, is_dir, is_symlink) = if file_type.is_symlink() {
@@ -184,7 +213,15 @@ impl Scanner<'_> {
                     break;
                 }
                 chain.push(canonical.clone());
-                let children = self.scan_dir(&path, &listed, &canonical, chain, depth + 1);
+                // A folder with its own `.git` starts a repository: its ignore rules apply to its own subtree.
+                let nested;
+                let child_scope = if canonical.join(".git").exists() {
+                    nested = GitScope { prefix: listed.clone(), ignored: Rc::new(crate::info::ignored_paths(&canonical)) };
+                    &nested
+                } else {
+                    scope
+                };
+                let children = self.scan_dir(&path, &listed, &canonical, chain, depth + 1, git_ignored, child_scope);
                 chain.pop();
                 if !children.is_empty() {
                     out.push(TreeEntry {
@@ -192,6 +229,7 @@ impl Scanner<'_> {
                         kind: EntryKind::Directory,
                         path: None,
                         children,
+                        ignored: git_ignored,
                     });
                 }
             } else {
@@ -224,6 +262,7 @@ impl Scanner<'_> {
                         kind: EntryKind::File,
                         path: Some(listed),
                         children: Vec::new(),
+                        ignored: git_ignored,
                     });
                 }
             }
@@ -388,5 +427,39 @@ mod tests {
             r.resolve("fifo-link.md", crate::resolve::Endpoint::Files),
             Err(crate::resolve::Denied::NotRegularFile)
         );
+    }
+
+    fn flatten_marks(entries: &[TreeEntry], out: &mut Vec<(String, bool)>) {
+        for e in entries {
+            out.push((e.name.clone(), e.ignored));
+            flatten_marks(&e.children, out);
+        }
+    }
+
+    /// UT-36: an entry git ignores is marked, and so everything inside an ignored folder; a tracked file
+    /// that matches an ignore pattern and an untracked file that is not ignored are not marked.
+    #[test]
+    fn ut_36_git_ignored_entries_are_marked() {
+        let dir = TestDir::new("ut36");
+        dir.write(".gitignore", "draft.md\nscratch/\n");
+        dir.write("a.md", "# a");
+        dir.write("draft.md", "# d");
+        dir.write("scratch/out.md", "# o");
+        dir.write("tracked.md", "# t");
+        dir.write("new.md", "# n");
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir.path).args(args).status().unwrap();
+        assert!(git(&["init", "-q"]).success());
+        assert!(git(&["add", "-f", "tracked.md"]).success());
+        let resolver = Resolver::new(&dir.path, false).unwrap();
+        let state = scan(&resolver);
+        let mut marks = Vec::new();
+        flatten_marks(&state.entries, &mut marks);
+        let mark = |name: &str| marks.iter().find(|(n, _)| n == name).map(|(_, m)| *m);
+        assert_eq!(mark("draft.md"), Some(true));
+        assert_eq!(mark("scratch"), Some(true));
+        assert_eq!(mark("out.md"), Some(true));
+        assert_eq!(mark("tracked.md"), Some(false));
+        assert_eq!(mark("new.md"), Some(false));
+        assert_eq!(mark("a.md"), Some(false));
     }
 }

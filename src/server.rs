@@ -685,6 +685,7 @@ pub fn content_type_for(ext: &str) -> &'static str {
         "csv" => "text/csv; charset=utf-8",
         "json" => "application/json",
         "yaml" | "yml" => "text/yaml; charset=utf-8",
+        "jsonl" => "application/x-ndjson; charset=utf-8",
         "ico" => "image/x-icon",
         "bmp" => "image/bmp",
         "woff" => "font/woff",

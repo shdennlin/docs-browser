@@ -244,3 +244,13 @@ test('ut_31 CSV table: parsing, column letters, numbers, rainbow classes', () =>
   assert.equal(L.isCsv('Data.CSV'), true);
   assert.equal(L.isCsv('data.json'), false);
 });
+
+test('ut_37 JSONL: its own badge and no highlighting (one JSON value per line)', () => {
+  assert.equal(L.badgeFor('events.jsonl').label, 'JSONL');
+  assert.equal(L.badgeFor('events.jsonl').cls, 'jsonl');
+  assert.equal(L.badgeFor('events.jsonl').src, '/icons/json.svg');
+  assert.equal(L.badgeFor('data.json').label, 'JSON');
+  assert.equal(L.textLanguage('events.jsonl'), null);
+  assert.equal(L.textLanguage('data.json'), 'json');
+  assert.equal(L.isPreviewText('x.JSONL'), true);
+});

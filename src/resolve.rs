@@ -24,12 +24,12 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &["md", "markdown", "html", "htm"];
 /// shows directly from `/files/*`. SVG is not listed: it can carry script, so it is served but not shown.
 pub const LISTED_EXTENSIONS: &[&str] = &[
     "md", "markdown", "html", "htm", "png", "jpg", "jpeg", "gif", "webp", "avif", "pdf", "json",
-    "yaml", "yml", "csv",
+    "yaml", "yml", "csv", "jsonl",
 ];
 
 /// Text files previewed as plain text through `/api/file` only (PRD 7.4). They are not on the
 /// `/files/*` whitelist, so the page cannot load them directly.
-pub const PREVIEW_TEXT_EXTENSIONS: &[&str] = &["json", "yaml", "yml", "csv"];
+pub const PREVIEW_TEXT_EXTENSIONS: &[&str] = &["json", "yaml", "yml", "csv", "jsonl"];
 
 /// Whether the tree and the watcher index a file: a whitelisted file, or a text preview.
 pub fn is_indexed(path: &Path) -> bool {
@@ -441,9 +441,12 @@ mod tests {
         outer.write("docs/data.json", "{}");
         outer.write("docs/config.yaml", "a: 1");
         outer.write("docs/table.csv", "a,b\n1,2\n");
+        outer.write("docs/events.jsonl", "{\"a\":1}\n{\"a\":2}\n");
         outer.write("docs/notes.md", "# n");
         outer.write("docs/pic.png", "x");
         let r = Resolver::new(&outer.path, false).unwrap();
+        assert!(r.resolve("docs/events.jsonl", Endpoint::ApiText).is_ok());
+        assert_eq!(r.resolve("docs/events.jsonl", Endpoint::Files), Err(Denied::NotWhitelisted));
         assert!(r.resolve("docs/data.json", Endpoint::ApiText).is_ok());
         assert!(r.resolve("docs/config.yaml", Endpoint::ApiText).is_ok());
         assert!(r.resolve("docs/table.csv", Endpoint::ApiText).is_ok());
@@ -458,7 +461,7 @@ mod tests {
         assert!(!is_indexed(Path::new("a.txt")));
         // /api/info (copy menu full paths, file information bar): text previews resolve as /api/file does,
         // every other listed type as /files/* does, so a CSV, JSON or YAML file gets its absolutePath
-        for text in ["docs/data.json", "docs/config.yaml", "docs/table.csv"] {
+        for text in ["docs/data.json", "docs/config.yaml", "docs/table.csv", "docs/events.jsonl"] {
             assert_eq!(info_endpoint(text), Endpoint::ApiText, "{text}");
             assert!(r.resolve(text, info_endpoint(text)).is_ok(), "{text}");
         }

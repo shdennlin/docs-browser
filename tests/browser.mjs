@@ -989,6 +989,57 @@ checks['AC-106'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-110: a file or folder that git ignores is gray in the tree (PRD 7.3); a tracked or untracked-but-not-
+// ignored entry keeps the normal colour. The demo repository (repo-demo) has an ignored file and folder.
+checks['AC-110'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=repo-demo/a.md'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#tree a[data-path=\"repo-demo/ignored.md\"]')"), 5000, 50);
+    const r = await q(`(function () {
+      var probe = document.createElement('span'); probe.style.color = 'var(--muted)'; document.body.appendChild(probe);
+      var muted = getComputedStyle(probe).color; probe.remove();
+      var file = document.querySelector('#tree a[data-path="repo-demo/ignored.md"]');
+      var plain = document.querySelector('#tree a[data-path="repo-demo/b.md"]');
+      var folder = Array.prototype.find.call(document.querySelectorAll('#tree .folder-name'), function (n) { return n.textContent === 'cache'; });
+      var folderPlain = Array.prototype.find.call(document.querySelectorAll('#tree .folder-name'), function (n) { return n.textContent === 'repo-demo'; });
+      return {
+        muted: muted,
+        fileClass: file.className, fileColor: getComputedStyle(file).color,
+        plainColor: getComputedStyle(plain).color,
+        folderClass: folder ? folder.className : null, folderColor: folder ? getComputedStyle(folder).color : null,
+        folderPlainClass: folderPlain ? folderPlain.className : null
+      };
+    })()`);
+    const ok = r.fileClass === 'git-ignored' && r.fileColor === r.muted && r.plainColor !== r.muted
+      && r.folderClass === 'folder-name git-ignored' && r.folderColor === r.muted
+      && r.folderPlainClass === 'folder-name';
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
+// ---- AC-111: a JSONL file is listed with its JSONL badge and shown as plain text (one line per value), not
+// highlighted; like the other text previews it is refused on /files/* (PRD 7.4).
+checks['AC-111'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/events.jsonl'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview pre')"), 5000, 50);
+    const r = await q(`(function () {
+      var pre = document.querySelector('#preview pre');
+      var badge = document.querySelector('#tree a[data-path="docs/events.jsonl"] img.badge');
+      return { text: pre.textContent, highlighted: !!pre.querySelector('.hljs') || pre.querySelector('code').className.indexOf('language-') !== -1,
+               badge: badge && badge.title, src: badge && badge.getAttribute('src') };
+    })()`);
+    const files = await q("fetch('/files/docs/events.jsonl').then(function (x) { return x.status })");
+    const ok = r.text.indexOf('"event": "start"') !== -1 && r.text.indexOf('"event": "stop"') !== -1
+      && r.highlighted === false && r.badge === 'JSONL' && r.src === '/icons/json.svg' && files === 404;
+    return [ok, JSON.stringify({ ...r, files })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-107: a page that asks for a data file the whitelist refuses gets a prompt; Allow opens that one file
 // (and no other) until the server stops (PRD 7.4). The prompt comes from the page's own fetch inside the
 // sandboxed iframe (Origin: null); the top-level fetches below send no Origin and must raise no prompt

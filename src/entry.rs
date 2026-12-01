@@ -34,7 +34,7 @@ pub fn resolve_entry(input: &Path) -> Result<Entry, String> {
     }
     // The same types the tree lists (PRD 7.4): documents, images, PDF, JSON, YAML and CSV. SVG and the rest are refused.
     if !has_extension(input, LISTED_EXTENSIONS) {
-        return Err("not a Markdown, HTML, image, PDF, JSON, YAML or CSV file".to_string());
+        return Err("not a Markdown, HTML, image, PDF, JSON, YAML, CSV or JSONL file".to_string());
     }
     let canon = fs::canonicalize(input).map_err(|e| format!("cannot read file: {e}"))?;
     let root = root_for_file(&canon);
@@ -118,7 +118,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("docs-browser-ut30-{}", std::process::id()));
         let plain = base.join("plain");
         fs::create_dir_all(&plain).unwrap();
-        for name in ["a.md", "a.markdown", "a.html", "a.htm", "a.png", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.avif", "a.pdf", "a.json", "a.yaml", "a.yml", "a.csv"] {
+        for name in ["a.md", "a.markdown", "a.html", "a.htm", "a.png", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.avif", "a.pdf", "a.json", "a.yaml", "a.yml", "a.csv", "a.jsonl"] {
             fs::write(plain.join(name), "x").unwrap();
             assert!(resolve_entry(&plain.join(name)).is_ok(), "{name} is accepted");
         }

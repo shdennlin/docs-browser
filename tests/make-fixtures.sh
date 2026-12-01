@@ -181,6 +181,8 @@ fetch('./table.csv').then(function (r) { return r.ok ? r.text() : 'DENIED'; })
   .catch(function () { return 'DENIED'; })
   .then(function (t) { document.getElementById('out').textContent = t.split('\n')[0]; document.title = 'ASK-' + (t === 'DENIED' ? 'DENIED' : 'LOADED'); });
 JS
+# JSON Lines (PRD 7.4): one JSON value per line, previewed as plain text.
+printf '{"event": "start", "n": 1}\n{"event": "stop", "n": 2}\n' > docs/events.jsonl
 cat > docs/code.md <<'MD'
 # Code sample
 
@@ -250,6 +252,10 @@ if command -v git >/dev/null 2>&1; then
       GIT_AUTHOR_DATE='2024-01-02T03:04:05Z' GIT_COMMITTER_DATE='2024-01-02T03:04:05Z' \
       git -c commit.gpgsign=false commit -q -m 'add the first note'
     printf '# Draft\n\nnot committed\n' > b.md
+    # Ignored by git (PRD 7.3): shown gray in the tree. Not committed, so AC-86's file facts are unchanged.
+    printf 'ignored.md\ncache/\n' > .gitignore
+    printf '# Ignored note\n' > ignored.md
+    mkdir -p cache && printf '# Cached\n' > cache/note.md
   )
 fi
 

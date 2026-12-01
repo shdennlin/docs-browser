@@ -158,11 +158,11 @@ def flatten(entries, prefix=""):
 
 
 # Unit tests that live in frontend/lib.test.js and run with node, not cargo.
-FRONTEND_UNIT_TESTS = {"UT-28", "UT-31", "UT-32"}
+FRONTEND_UNIT_TESTS = {"UT-28", "UT-31", "UT-32", "UT-37"}
 
 
 def node_unit_test(ctx):
-    """The frontend unit tests (UT-28, UT-31, UT-32) are in frontend/lib.test.js, run with node (not cargo)."""
+    """The frontend unit tests (UT-28, UT-31, UT-32, UT-37) are in frontend/lib.test.js, run with node (not cargo)."""
     n = ctx["id"].split("-")[1]
     r = sh("node --test frontend/lib.test.js", cwd=ROOT)
     ok = r.returncode == 0 and re.search(rf"ok \d+ - ut_{n} ", r.stdout) is not None
@@ -520,7 +520,7 @@ def ac_36(ctx):
 CHROME_DEFAULT = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 BROWSER_IDS = ["AC-03b", "AC-04", "AC-05", "AC-06", "AC-07b", "AC-09", "AC-10", "AC-12b",
                "AC-13b", "AC-15", "AC-17", "AC-40", "AC-41", "AC-42", "AC-70", "AC-71", "AC-72", "AC-73", "AC-74", "AC-75", "AC-76", "AC-77", "AC-78", "AC-79", "AC-80", "AC-81", "AC-82", "AC-83", "AC-84", "AC-85", "AC-86", "AC-87",
-               "AC-90", "AC-92", "AC-93", "AC-95", "AC-98", "AC-99", "AC-100", "AC-101", "AC-102", "AC-103", "AC-104", "AC-105", "AC-106", "AC-107"]
+               "AC-90", "AC-92", "AC-93", "AC-95", "AC-98", "AC-99", "AC-100", "AC-101", "AC-102", "AC-103", "AC-104", "AC-105", "AC-106", "AC-107", "AC-110", "AC-111"]
 
 
 def run_browser(ctx, base, ids):
@@ -985,7 +985,7 @@ def ac_89(ctx):
         shutil.rmtree(base, ignore_errors=True)
     ok = (root_ok and url_ok and file_status == 200 and tree_has_dir and plain_ok
           and png_ok and json_ok
-          and svg[0] == 2 and "not a Markdown, HTML, image, PDF, JSON, YAML or CSV file" in svg[2]
+          and svg[0] == 2 and "not a Markdown, HTML, image, PDF, JSON, YAML, CSV or JSONL file" in svg[2]
           and hidden[0] == 2 and "cannot open file" in hidden[2])
     return ok, (f"repo root={root_ok} url={url_ok} file={file_status} tree={tree_has_dir}; plain={plain_ok}; "
                 f"png opens={png_ok}; json opens={json_ok}; svg exit={svg[0]}; hidden exit={hidden[0]}")
