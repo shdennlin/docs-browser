@@ -741,14 +741,18 @@
   editPop.hidden = true;
   document.body.appendChild(editPop);
   var editPopTimer = 0;
-  function showEditPop(el) {
+  // The popover sits beside the pointer, not the element: a line of a horizontally scrolled preview can have
+  // its box off-screen, and the box would then be pinned to the window edge.
+  function showEditPop(el, x, y) {
     clearTimeout(editPopTimer);
     editPopTimer = setTimeout(function () {
       editPop.textContent = el.dataset.editText;
       editPop.hidden = false;
-      var r = el.getBoundingClientRect();
-      var left = Math.min(r.left + 12, window.innerWidth - editPop.offsetWidth - 8);
-      var top = Math.min(r.top, window.innerHeight - editPop.offsetHeight - 8);
+      var w = editPop.offsetWidth, h = editPop.offsetHeight;
+      var left = x + 14;
+      if (left + w > window.innerWidth - 8) left = x - w - 14;
+      var top = y + 18;
+      if (top + h > window.innerHeight - 8) top = y - h - 8;
       editPop.style.left = Math.max(8, left) + 'px';
       editPop.style.top = Math.max(8, top) + 'px';
     }, EDIT_POPOVER_DELAY_MS);
@@ -759,7 +763,7 @@
   }
   els.preview.addEventListener('mouseover', function (e) {
     var el = e.target.closest ? e.target.closest('[data-edit-text]') : null;
-    if (el && els.preview.contains(el)) showEditPop(el); else hideEditPop();
+    if (el && els.preview.contains(el)) showEditPop(el, e.clientX, e.clientY); else hideEditPop();
   });
   els.preview.addEventListener('mouseleave', hideEditPop);
   window.addEventListener('scroll', hideEditPop, true);
