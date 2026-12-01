@@ -1260,6 +1260,71 @@ checks['AC-120'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-121: a JSON array in the tree shows one page of children (200) and a "Show more" button that adds the next
+// page; the last page has no button (PRD 7.4).
+checks['AC-121'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/many.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    await q("document.querySelector('#preview .jt > details > details > summary').click(); true"); // the items node (the root is open)
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .jt > details > details > .jt-more').length === 1"), 5000, 50);
+    const count = `document.querySelectorAll('#preview .jt > details > details > .jt-node').length`;
+    const first = await q(`(function () { return { children: ${count}, more: document.querySelector('#preview .jt > details > details > .jt-more').textContent }; })()`);
+    await q("document.querySelector('#preview .jt > details > details > .jt-more').click(); true");
+    await waitFor(() => p.ev(`${count} === 400`), 5000, 50);
+    await q("document.querySelector('#preview .jt > details > details > .jt-more').click(); true");
+    await waitFor(() => p.ev(`${count} === 450`), 5000, 50);
+    const last = await q(`(function () { return { children: ${count}, more: document.querySelectorAll('#preview .jt > details > details > .jt-more').length }; })()`);
+    const ok = first.children === 200 && first.more === 'Show 200 more (250 left)' && last.children === 450 && last.more === 0;
+    return [ok, JSON.stringify({ first, last })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-122: Find searches the JSON value; a result opens its path, flashes the value, and its copy button copies it
+// (PRD 7.4).
+checks['AC-122'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/many.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    await q(CLIP_STUB);
+    await q(`(function () { var f = document.querySelector('.json-find'); f.value = 'item-417'; f.dispatchEvent(new Event('input')); return true; })()`);
+    await waitFor(() => p.ev("document.querySelectorAll('.json-result').length === 1"), 5000, 50);
+    const label = await q("document.querySelector('.json-result').textContent");
+    await q("document.querySelector('.json-result').click(); true");
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt-hit')"), 5000, 50);
+    const hit = await q(`(function () { var h = document.querySelector('#preview .jt-hit'); return { text: h.querySelector('.jt-value').textContent, copy: !!h.querySelector('.jt-copy') }; })()`);
+    await q("document.querySelector('#preview .jt-hit .jt-copy').click(); true");
+    await sleep(80);
+    const copied = await q("window.__copied");
+    const ok = label.indexOf('items[417].label = "item-417"') === 0 && hit.text === '"item-417"' && hit.copy === true
+      && copied.length === 1 && copied[0] === 'item-417';
+    return [ok, JSON.stringify({ label, hit, copied })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-123: a minified JSON file (one long line) shows its text formatted in the Text view, with several rows and a
+// note; its tree works as usual (PRD 7.4).
+checks['AC-123'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/minified.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    await q("document.querySelector('.json-bar button[data-mode=text]').click(); true");
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 1"), 5000, 50);
+    const r = await q(`(function () {
+      var rows = document.querySelectorAll('#preview .tl');
+      return { rows: rows.length, note: (document.querySelector('.json-note') || {}).textContent || '', firstLine: rows[1].querySelector('.tc').textContent.trim(), tall: document.getElementById('main').scrollHeight > 10000 };
+    })()`);
+    const ok = r.rows > 20 && r.tall === true && r.note === 'One long line: shown formatted' && r.firstLine.indexOf('"rows": [') === 0;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
 // ---- AC-111: a JSONL file is listed with its JSONL badge and shown as plain text (one line per value), not
 // highlighted; like the other text previews it is refused on /files/* (PRD 7.4).
 checks['AC-111'] = async (cdp) => {

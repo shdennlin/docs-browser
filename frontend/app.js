@@ -815,30 +815,72 @@
   }
 
   // JSON (PRD 7.4): a tree of folding nodes (Tree, the default) or the text rows (Text). A file that is not valid
-  // JSON is shown as text, with a note. A node builds its children the first time it opens. The choice is kept
-  // for the page.
+  // JSON is shown as text, with a note. A node builds its children a page at a time (JSON_PAGE), then "Show more".
+  // Find searches the parsed value and opens the path of a result. Each value has a copy button. A file with a very
+  // long line (minified) shows its text formatted, since its rows cannot be shown one line each.
   var jsonViewChoice = 'tree';
+  var JSON_PAGE = 200;
+  var JSON_FIND_LIMIT = 200;
+  var jsonFindTimer = 0;
   function renderJson(text, path, token) {
     var parsed = L.parseJson(text);
+    var formatted = parsed.ok && L.hasLongLine(text, 2000);
+    var textView = formatted ? JSON.stringify(parsed.value, null, 2) : text;
     stopTextChunks();
     clear(els.preview);
     var bar = document.createElement('div');
     bar.className = 'json-bar';
+    var find = document.createElement('input');
+    find.type = 'search';
+    find.className = 'json-find';
+    find.placeholder = 'Find in tree';
+    find.setAttribute('aria-label', 'Find in tree');
+    var results = document.createElement('div');
+    results.className = 'json-results';
+    results.hidden = true;
     var view = document.createElement('div');
     view.className = 'json-view';
     els.preview.appendChild(bar);
+    els.preview.appendChild(results);
     els.preview.appendChild(view);
+    function runFind(query) {
+      clear(results);
+      results.hidden = !query;
+      if (!query) return;
+      var found = L.jsonSearch(parsed.value, query, JSON_FIND_LIMIT);
+      var note = document.createElement('div');
+      note.className = 'json-result-note';
+      note.textContent = found.results.length
+        ? found.results.length + (found.truncated ? '+' : '') + ' results'
+        : 'No results';
+      results.appendChild(note);
+      found.results.forEach(function (r) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'json-result';
+        b.textContent = r.label + ' = ' + r.preview;
+        b.addEventListener('click', function () { revealJsonPath(r.segments); });
+        results.appendChild(b);
+      });
+    }
+    find.addEventListener('input', function () {
+      clearTimeout(jsonFindTimer);
+      jsonFindTimer = setTimeout(function () { runFind(find.value); }, 200);
+    });
     function show(mode) {
       jsonViewChoice = mode;
       clear(view);
+      clear(results);
+      results.hidden = true;
       if (mode === 'tree' && parsed.ok) view.appendChild(renderJsonTree(parsed.value));
-      else renderTextRows(text, path, token, view);
+      else renderTextRows(textView, path, token, view, formatted);
       Array.prototype.forEach.call(bar.querySelectorAll('button[data-mode]'), function (b) {
         b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
       });
-      Array.prototype.forEach.call(bar.querySelectorAll('button[data-tree-action]'), function (b) {
-        b.disabled = mode !== 'tree';
-      });
+      var treeOn = mode === 'tree' && parsed.ok;
+      Array.prototype.forEach.call(bar.querySelectorAll('button[data-tree-action]'), function (b) { b.disabled = !treeOn; });
+      find.disabled = !treeOn;
+      if (!treeOn) find.value = '';
     }
     ['Tree', 'Text'].forEach(function (label) {
       var b = document.createElement('button');
@@ -849,7 +891,7 @@
       b.addEventListener('click', function () { show(b.dataset.mode); });
       bar.appendChild(b);
     });
-    // Expand all builds every node's children (the whole tree is in the DOM); collapse all keeps them built.
+    // Expand all opens every node (its first page of children); collapse all closes them.
     [['expand', 'Expand all'], ['collapse', 'Collapse all']].forEach(function (action) {
       var b = document.createElement('button');
       b.type = 'button';
@@ -862,6 +904,13 @@
       });
       bar.appendChild(b);
     });
+    bar.appendChild(find);
+    if (formatted) {
+      var fnote = document.createElement('span');
+      fnote.className = 'json-note';
+      fnote.textContent = 'One long line: shown formatted';
+      bar.appendChild(fnote);
+    }
     if (!parsed.ok) {
       var note = document.createElement('span');
       note.className = 'json-note';
@@ -871,7 +920,43 @@
     show(parsed.ok ? jsonViewChoice : 'text');
   }
 
-  // Opens a node and, recursively, every node under it. Each node builds its children when it opens.
+  // The path of a result opens: each folder on it builds and opens, and the value is shown and flashed.
+  function revealJsonPath(segments) {
+    var root = els.preview.querySelector('.json-view > .jt > details');
+    if (!root) return;
+    var node = root;
+    var target = null;
+    for (var s = 0; s < segments.length; s++) {
+      var child = findJsonChild(node, segments[s].key);
+      if (!child) return;
+      if (s === segments.length - 1) { target = child; break; }
+      if (child.tagName !== 'DETAILS') return;
+      if (child.jtFill) child.jtFill();
+      child.open = true;
+      node = child;
+    }
+    if (!target) return;
+    target.scrollIntoView({ block: 'center' });
+    target.classList.add('jt-hit');
+    setTimeout(function () { target.classList.remove('jt-hit'); }, 1500);
+  }
+  // A child of a node by its key, loading pages of the node until it is found.
+  function findJsonChild(node, key) {
+    if (node.jtFill) node.jtFill();
+    node.open = true;
+    var find = function () {
+      return Array.prototype.find.call(node.children, function (c) { return c.jtKey === key; }) || null;
+    };
+    var found = find();
+    var more = !!node.jtMore;
+    // jtMore adds the next page and says whether more remain; the page just added is searched too.
+    while (!found && more) {
+      more = node.jtMore();
+      found = find();
+    }
+    return found;
+  }
+  // Opens a node and, recursively, the children already built under it. A node builds its first page of children.
   function openJsonTree(node) {
     if (node.jtFill) node.jtFill();
     node.open = true;
@@ -897,6 +982,24 @@
     k.textContent = isIndex ? key : JSON.stringify(key) + ': ';
     return k;
   }
+  // The copy button of a value: its text (a string as it is, anything else as formatted JSON).
+  function jsonCopyButton(value) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'jt-copy';
+    b.textContent = '❐';
+    b.title = 'Copy this value';
+    b.setAttribute('aria-label', 'Copy this value');
+    b.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation(); // do not open or close the node
+      var text = typeof value === 'string' ? value
+        : (value !== null && typeof value === 'object') ? JSON.stringify(value, null, 2)
+        : String(value);
+      copyText(text);
+    });
+    return b;
+  }
   function jsonNode(key, value, depth, isIndex) {
     if (value !== null && typeof value === 'object') {
       var d = document.createElement('details');
@@ -907,20 +1010,48 @@
       count.className = 'jt-count';
       count.textContent = L.jsonSummary(value);
       s.appendChild(count);
+      s.appendChild(jsonCopyButton(value));
       d.appendChild(s);
+      var array = Array.isArray(value);
+      var keys = array ? value.map(function (v, i) { return i; }) : Object.keys(value);
+      var shown = 0;
       var built = false;
-      function fill() {
+      var more = null;
+      // Adds the next page of children, before the "Show more" button.
+      function addPage() {
+        var end = Math.min(shown + JSON_PAGE, keys.length);
+        for (; shown < end; shown++) {
+          var k = keys[shown];
+          var child = jsonNode(array ? String(k) : k, value[k], depth + 1, array);
+          child.jtKey = String(k);
+          d.insertBefore(child, more);
+        }
+        if (shown < keys.length) {
+          if (!more) {
+            more = document.createElement('div');
+            more.className = 'jt-more';
+            more.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); addPage(); });
+            d.appendChild(more);
+          }
+          more.textContent = 'Show ' + Math.min(JSON_PAGE, keys.length - shown) + ' more (' + (keys.length - shown) + ' left)';
+        } else if (more) {
+          more.remove();
+          more = null;
+        }
+      }
+      d.jtFill = function () {
         if (built) return;
         built = true;
-        var array = Array.isArray(value);
-        var keys = array ? value.map(function (v, i) { return i; }) : Object.keys(value);
-        keys.forEach(function (k) {
-          d.appendChild(jsonNode(array ? String(k) : k, value[k], depth + 1, array));
-        });
-      }
-      d.jtFill = fill;
-      d.addEventListener('toggle', function () { if (d.open) fill(); });
-      if (depth === 0) { d.open = true; fill(); }
+        addPage();
+      };
+      // Loads the next page; true while more children remain.
+      d.jtMore = function () {
+        d.jtFill();
+        if (shown < keys.length) addPage();
+        return shown < keys.length;
+      };
+      d.addEventListener('toggle', function () { if (d.open) d.jtFill(); });
+      if (depth === 0) { d.open = true; d.jtFill(); }
       return d;
     }
     var row = document.createElement('div');
@@ -931,6 +1062,7 @@
     v.className = 'jt-value jt-' + kind;
     v.textContent = kind === 'string' ? JSON.stringify(value) : String(value);
     row.appendChild(v);
+    row.appendChild(jsonCopyButton(value));
     return row;
   }
 
@@ -947,7 +1079,7 @@
     }
     textWindow = null;
   }
-  function renderTextRows(text, path, token, host) {
+  function renderTextRows(text, path, token, host, noMarks) {
     stopTextChunks();
     var main = $('#main');
     var lines = L.splitLines(text);
@@ -1028,6 +1160,7 @@
     window.addEventListener('resize', onScroll);
     update();
     // The marks arrive after the first rows: the window is built again with them.
+    if (noMarks) return;
     fetchMarks(path, token).then(function (m) {
       if (!m || !textWindow || textWindow.onScroll !== onScroll) return;
       marks = m;

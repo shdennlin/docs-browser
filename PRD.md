@@ -49,6 +49,7 @@
 | v1.4.39 (2026-11-25) | Release 0.3.0: includes v1.4.34 to v1.4.38 (dark Mermaid accents, full-screen Mermaid viewer, version in the footer, file information bar). Security: `GET /api/info` no longer runs `git status`, which executes a repository's configured clean filters; `dirty` is computed with filter-free commands (UT-21). `Cargo.toml` and the README install tag updated ; the Linux container suite passes all 108 rows |
 | v1.4.40 (2026-11-25) | `--open` is the default (`--no-open` turns it off); without `--port`, a busy 4747 moves to the next free port from 4748 to 4766 with a note, an explicit busy port is still an error (9, 9.1; AC-64, AC-88, UT-22); the tests pass `--no-open` |
 | v1.4.41 (2026-11-25) | `dbr <file.md>` serves the nearest enclosing git repository (or the file's folder), opens that file with `?file=`, and prints the root and the URL (9, 9.1; AC-60, AC-89, UT-23, UT-24) |
+| v1.4.81 (2026-12-01) | The JSON tree pages big arrays and objects: 200 children at a time with a Show more button (7.4; AC-121); Find in tree searches keys and values and opens a result's path, with a copy button on each value (7.4; AC-122, UT-44); a minified JSON (one long line) shows its text formatted in the Text view (7.4; AC-123) |
 | v1.4.80 (2026-12-01) | `q` closes the current tab, as `Alt W` does; a pinned tab stays (7.5; AC-120) |
 | v1.4.79 (2026-12-01) | A text preview (JSON, YAML, JSONL) is a virtual window instead of chunks: only the rows near the reader (plus 40 above and below) are in the page; the spaces above and below them give the full height, so the scroll bar is right from the start. Memory and the time per scroll stay flat: on a 4 MB file with 187k lines, 74 rows and about 1,130 DOM nodes at first paint, after G and after g (7.4, 7.5; AC-114, AC-118, AC-119) |
 | v1.4.78 (2026-12-01) | A chunked text preview keeps two screens of rows loaded below the window: the next chunk is added on scroll before the reader reaches the loaded end, instead of only when the end marker comes into view (7.5; AC-119, AC-114) |
@@ -848,7 +849,10 @@ site/
 | UT-43 | M5 | §11 git output read while git runs | `src/info.rs` (`ut_43`): a list of 2000 ignored names (more than the 64 KiB pipe buffer) is read in full within the time limit |
 | UT-42 | M5 | §7.4 CSV records and lines | `frontend/lib.test.js` (`ut_42`): `parseCsvRecords` gives the start line of each record, a quoted line break spans lines, a BOM and CRLF count once; `splitLines` drops a final line break and CR |
 | UT-41 | M5 | §7.4 edit marks, no filter runs | `src/marks.rs` (`ut_41`): a repository with a clean filter (`a.md filter=evil`, `filter.evil.clean` touching a marker file) configured after the commit; `file_marks` gives `csu` and the marker file is not created |
+| AC-121 | M3 | §7.4 JSON tree paging | Browser `/?file=docs/many.json` (450 items): open the items node; read its children and the Show more button; press it twice | 200 children and the text `Show 200 more (250 left)`; 400 after the first press; 450 and no button after the second |
 | AC-120 | M3 | §7.5 q closes the tab | Browser `/?file=docs/code.md`: press `q`; then pin the tab and press `q` again | No tab after the first `q`; the pinned tab stays after the second |
+| AC-122 | M3 | §7.4 JSON find and copy | Browser `/?file=docs/many.json`: type `item-417` in Find in tree; read the one result; click it; read the flashed value; press its copy button with the clipboard stubbed | One result labelled `items[417].label = "item-417"`; the value `"item-417"` is flashed and has a copy button; the copied text is `item-417` |
+| AC-123 | M3 | §7.4 minified JSON | Browser `/?file=docs/minified.json` (one long line): press Text; read the rows, the first row and the note | More than 20 rows in the window and a scroll height above 10000 px; the first row starts `"rows": [`; the note is `One long line: shown formatted` |
 | AC-119 | M3 | §7.5 the window follows the scroll | Browser `/?file=docs/long.jsonl` (1000 lines): set the scroll position to half the height; read the row numbers shown | 122 rows or fewer; row 500 is among them; row 1 is not; the first shown is below 500 and the last above 500 |
 | AC-118 | M3 | §7.5 G and g on a text preview | Browser `/?file=docs/long.jsonl` (1000 lines): press G, wait until the window is at the bottom and shows row 1000; press g and wait for row 1 | At the bottom after G (within 2 px) with row 1000 last and fewer than 200 rows in the page; at the top after g, with row 1 shown |
 | AC-117 | M3 | §7.4 JSON tree expand and collapse all | Browser `/?file=docs/data.json`: press Expand all, read the open nodes and the numbers built; press Collapse all; press Text and read the two buttons | Every node is open, the three numbers of `items` are built; after Collapse all no node is open; in the Text view both buttons are disabled |
@@ -1037,7 +1041,7 @@ Case-variant inputs in UT-01 to UT-07 are portable only as "denied": on macOS th
 | §7.4 edit marks | AC-112, AC-113, UT-38, UT-39, UT-40, UT-41, UT-42 |
 | §7.4 virtual text window | AC-114 |
 | §7.4 JSON key colours | AC-111, AC-115, UT-37 |
-| §7.4 JSON tree view | AC-98, AC-116, AC-117 |
+| §7.4 JSON tree view | AC-98, AC-116, AC-117, AC-121, AC-122, AC-123, UT-44 |
 | §7.5 G and g on a text preview | AC-118 |
 | §7.5 the window follows the scroll | AC-119 |
 | §7.5 q closes the tab | AC-120 |

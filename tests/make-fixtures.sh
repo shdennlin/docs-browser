@@ -157,6 +157,10 @@ cat > docs/data.json <<'JSON'
 JSON
 # A JSON file that is not valid (PRD 7.4): shown as text with a note; the Tree button is off.
 printf '{"a": 1,\n  "b": [1, 2\n' > docs/broken.json
+# A JSON array longer than one page of the tree (PRD 7.4): 450 items, each with a label; find and copy use them.
+{ printf '{"items": ['; for i in $(seq 0 449); do [ "$i" -gt 0 ] && printf ','; printf '{"id": %d, "label": "item-%d"}' "$i" "$i"; done; printf ']}\n'; } > docs/many.json
+# Minified JSON: one long line, shown formatted in the Text view (PRD 7.4).
+{ printf '{"rows": ['; for i in $(seq 0 299); do [ "$i" -gt 0 ] && printf ','; printf '{"n": %d, "text": "some text %d"}' "$i" "$i"; done; printf ']}\n'; } > docs/minified.json
 cat > docs/config.yaml <<'YAML'
 service:
   name: fixture

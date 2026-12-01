@@ -430,6 +430,59 @@
     return '{ ' + n + (n === 1 ? ' key }' : ' keys }');
   }
   function isJson(path) { return ext(path) === 'json'; }
+  // A path segment is { key, index }: an object key, or an array index (key is its text).
+  // The label of a path: `items[1].token`.
+  function jsonPathLabel(segments) {
+    return segments.map(function (s, i) {
+      return s.index ? '[' + s.key + ']' : (i ? '.' : '') + s.key;
+    }).join('');
+  }
+  // Searches the parsed value for a text: object keys, and leaf values (strings, numbers, booleans, null).
+  // Returns at most `limit` results in document order: { segments, label, preview }, and truncated.
+  function jsonSearch(value, query, limit) {
+    var q = String(query).toLowerCase();
+    var out = [], truncated = false;
+    if (!q) return { results: out, truncated: false };
+    var stack = [{ v: value, segments: [], keyed: false }];
+    while (stack.length) {
+      var item = stack.pop();
+      var v = item.v;
+      if (item.segments.length) {
+        var last = item.segments[item.segments.length - 1];
+        var isLeaf = v === null || typeof v !== 'object';
+        var hit = (item.keyed && last.key.toLowerCase().indexOf(q) !== -1);
+        if (!hit && isLeaf) hit = String(v).toLowerCase().indexOf(q) !== -1;
+        if (hit) {
+          if (out.length >= limit) { truncated = true; break; }
+          var shown = isLeaf ? JSON.stringify(v) : jsonSummary(v);
+          out.push({ segments: item.segments, label: jsonPathLabel(item.segments), preview: shown.length > 80 ? shown.slice(0, 80) + '...' : shown });
+        }
+      }
+      if (v !== null && typeof v === 'object') {
+        var array = Array.isArray(v);
+        var keys = array ? v.map(function (x, i) { return i; }) : Object.keys(v);
+        for (var k = keys.length - 1; k >= 0; k--) {
+          stack.push({
+            v: v[keys[k]],
+            segments: item.segments.concat([{ key: String(keys[k]), index: array }]),
+            keyed: !array
+          });
+        }
+      }
+    }
+    return { results: out, truncated: truncated };
+  }
+  // True when a text has a very long line (a minified JSON file is one line).
+  function hasLongLine(text, limit) {
+    var s = String(text), start = 0;
+    for (var i = 0; i <= s.length; i++) {
+      if (i === s.length || s.charAt(i) === '\n') {
+        if (i - start > limit) return true;
+        start = i + 1;
+      }
+    }
+    return false;
+  }
   // The lines of a text: LF or CRLF separated, a final line break adds no empty line.
   function splitLines(text) {
     var s = String(text);
@@ -472,7 +525,7 @@
   return {
     SIDEBAR_DEFAULT: SIDEBAR_DEFAULT, SIDEBAR_MIN: SIDEBAR_MIN,
     fileName: fileName, parentFolder: parentFolder,
-    parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, parseJson: parseJson, jsonSummary: jsonSummary, isJson: isJson, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass, keyColorClass: keyColorClass,
+    parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, parseJson: parseJson, jsonSummary: jsonSummary, isJson: isJson, jsonPathLabel: jsonPathLabel, jsonSearch: jsonSearch, hasLongLine: hasLongLine, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass, keyColorClass: keyColorClass,
     isCsv: isCsv,
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,
