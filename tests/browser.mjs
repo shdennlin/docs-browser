@@ -1087,6 +1087,27 @@ checks['AC-113'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-114: a long text preview is drawn in chunks (PRD 7.4): the first 400 lines at once, the rest as the reader
+// scrolls to the end; no line is lost.
+checks['AC-114'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/long.jsonl'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 0"), 8000, 50);
+    const first = await q("document.querySelectorAll('#preview .tl').length");
+    await q("document.querySelector('#preview .text-more').scrollIntoView(); true");
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 400"), 8000, 50);
+    const second = await q("document.querySelectorAll('#preview .tl').length");
+    await q("document.querySelector('#preview .text-more') && document.querySelector('#preview .text-more').scrollIntoView(); true");
+    await waitFor(() => p.ev("!document.querySelector('#preview .text-more')"), 8000, 50);
+    const all = await q("document.querySelectorAll('#preview .tl').length");
+    const last = await q("document.querySelector('#preview .tl:last-child .tn').textContent");
+    const ok = first === 400 && second > 400 && second < 1000 && all === 1000 && last === '1000';
+    return [ok, JSON.stringify({ first, second, all, last })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-111: a JSONL file is listed with its JSONL badge and shown as plain text (one line per value), not
 // highlighted; like the other text previews it is refused on /files/* (PRD 7.4).
 checks['AC-111'] = async (cdp) => {

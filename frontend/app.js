@@ -716,13 +716,16 @@
   // state and the newest committed time. A file outside git has no marks (404) and shows none.
   // `items` is [{ el, start, end }]: the element and its 1-based line range. Markdown passes its blocks; text
   // previews pass their rows; CSV passes its records. A file outside git has no marks and nothing changes.
-  async function applyEditMarks(path, token, items) {
+  // The marks of a file, or null when it has none (outside git, not committed, or no answer).
+  async function fetchMarks(path, token) {
     var marks = null;
     try {
       var res = await fetch('/api/marks?path=' + encodeURIComponent(path));
       if (res.ok) marks = await res.json();
     } catch (e) { marks = null; }
-    if (!marks || token !== state.token) return;
+    return token === state.token ? marks : null;
+  }
+  function markItems(marks, items) {
     var now = Date.now();
     items.forEach(function (it) {
       var mark = L.blockMark(marks, it.start, it.end);
@@ -731,6 +734,10 @@
       var text = L.editMarkText(mark, now);
       if (text) it.el.dataset.editText = text;
     });
+  }
+  async function applyEditMarks(path, token, items) {
+    var marks = await fetchMarks(path, token);
+    if (marks) markItems(marks, items);
   }
 
   // The edit-mark popover (PRD 7.4): a box that appears on hover, with no native tooltip delay.
@@ -804,6 +811,8 @@
     if (token !== state.token) return;
     if (L.isCsv(path)) return renderCsv(text, path, token);
     // One row per line, so an edit mark can sit on its line. Each line is highlighted on its own (JSON, YAML).
+    // The rows come in chunks as the reader scrolls (PRD 7.4): a 4 MB file with 190k lines is too many nodes at once.
+    stopTextChunks();
     var pre = document.createElement('pre');
     pre.className = 'text-preview';
     var code = document.createElement('code');
@@ -811,29 +820,66 @@
     var hl = !!(lang && window.hljs && window.hljs.getLanguage && window.hljs.getLanguage(lang));
     if (lang) code.className = 'language-' + lang + (hl ? ' hljs' : '');
     var lines = L.splitLines(text);
-    lines.forEach(function (line, i) {
-      var row = document.createElement('div');
-      row.className = 'tl';
-      var num = document.createElement('span');
-      num.className = 'tn';
-      num.textContent = String(i + 1);
-      var body = document.createElement('span');
-      body.className = 'tc';
-      if (hl) {
-        try { body.innerHTML = window.hljs.highlight(line, { language: lang, ignoreIllegals: true }).value; } catch (e) { body.textContent = line; }
-      } else {
-        body.textContent = line;
-      }
-      if (!line) body.textContent = ' ';
-      row.appendChild(num);
-      row.appendChild(body);
-      code.appendChild(row);
-    });
+    var sentinel = document.createElement('div');
+    sentinel.className = 'text-more';
     pre.appendChild(code);
+    pre.appendChild(sentinel);
     clear(els.preview);
     els.preview.appendChild(pre);
-    var rows = Array.prototype.slice.call(code.querySelectorAll('.tl'));
-    applyEditMarks(path, token, rows.map(function (row, i) { return { el: row, start: i + 1, end: i + 1 }; }));
+    var marksReady = fetchMarks(path, token);
+    var next = 0;
+    function appendChunk() {
+      var end = Math.min(next + TEXT_CHUNK, lines.length);
+      var rows = [];
+      for (var i = next; i < end; i++) {
+        var line = lines[i];
+        var row = document.createElement('div');
+        row.className = 'tl';
+        var num = document.createElement('span');
+        num.className = 'tn';
+        num.textContent = String(i + 1);
+        var body = document.createElement('span');
+        body.className = 'tc';
+        if (hl) {
+          try { body.innerHTML = window.hljs.highlight(line, { language: lang, ignoreIllegals: true }).value; } catch (e) { body.textContent = line; }
+        } else {
+          body.textContent = line;
+        }
+        if (!line) body.textContent = ' ';
+        row.appendChild(num);
+        row.appendChild(body);
+        code.appendChild(row);
+        rows.push({ el: row, start: i + 1, end: i + 1 });
+      }
+      next = end;
+      marksReady.then(function (marks) { if (marks && token === state.token) markItems(marks, rows); });
+      return next < lines.length;
+    }
+    appendChunk();
+    if (next >= lines.length) { sentinel.remove(); return; }
+    // When the sentinel after the last row is in view, the next chunk is added. Re-observing makes the browser
+    // report the sentinel again, so a tall window fills with several chunks at once.
+    textChunker = { observer: null };
+    textChunker.observer = new IntersectionObserver(function (entries) {
+      if (token !== state.token || !textChunker) return stopTextChunks();
+      if (!entries[0].isIntersecting) return;
+      if (appendChunk()) {
+        textChunker.observer.unobserve(sentinel);
+        textChunker.observer.observe(sentinel);
+      } else {
+        stopTextChunks();
+        sentinel.remove();
+      }
+    }, { root: null, rootMargin: '400px 0px' });
+    textChunker.observer.observe(sentinel);
+  }
+
+  // The chunked text preview: stopped when another file is shown.
+  var TEXT_CHUNK = 400;
+  var textChunker = null;
+  function stopTextChunks() {
+    if (textChunker) textChunker.observer.disconnect();
+    textChunker = null;
   }
 
   // CSV files are a read-only table, like a spreadsheet (PRD 7.4). Every cell is written with textContent, so
