@@ -183,6 +183,8 @@ fetch('./table.csv').then(function (r) { return r.ok ? r.text() : 'DENIED'; })
 JS
 # JSON Lines (PRD 7.4): one JSON value per line, previewed as plain text.
 printf '{"event": "start", "n": 1}\n{"event": "stop", "n": 2}\n' > docs/events.jsonl
+# A long text preview (PRD 7.4): 1000 lines, shown in chunks as the reader scrolls.
+for i in $(seq 1 1000); do echo "{\"n\": $i}"; done > docs/long.jsonl
 cat > docs/code.md <<'MD'
 # Code sample
 

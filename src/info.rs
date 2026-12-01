@@ -74,7 +74,7 @@ pub(crate) fn git_raw(dir: &Path, args: &[&str], limit: u64) -> Option<String> {
     // The output is read while git runs. Waiting first would deadlock once git fills the pipe buffer (about
     // 64 KiB): git blocks on the write, the wait times out, and a large answer is lost (measured: a blame of a
     // 1.3 MB file took the full time limit).
-    let mut stdout = child.stdout.take()?;
+    let stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut out = String::new();
         stdout.take(limit).read_to_string(&mut out).ok().map(|_| out)

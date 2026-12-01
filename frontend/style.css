@@ -73,6 +73,9 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "N
 #tree a.selected { background: var(--sel-bg); color: var(--sel-fg); }
 /* Favorites: a star per file row and folder summary, shown on hover or when starred; the list above the tree */
 #tree li.file-row { display: flex; align-items: center; gap: 2px; }
+/* the sentinel of a chunked text preview (PRD 7.4) */
+.text-more { height: 1px; }
+
 /* the edit-mark popover (PRD 7.4) */
 #edit-popover { position: fixed; z-index: 50; max-width: 360px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 12px; line-height: 1.4; box-shadow: 0 4px 14px #0003; pointer-events: none; }
 /* edit marks (PRD 7.4): a bar at the left of each changed Markdown block; green not staged, blue staged */

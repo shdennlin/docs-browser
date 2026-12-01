@@ -4,9 +4,15 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Serialize;
-use similar::{DiffTag, TextDiff};
+use similar::{Algorithm, DiffTag, TextDiff};
+
+/// Time allowed to each line diff. A diff takes longer the more lines changed: 80 changed lines in a 400k-line
+/// file take about 0.3 s (measured), a third of the lines about a minute. Past the limit `similar` returns a
+/// quick diff that is wrong (it marks every line), so `file_marks` gives up instead and the file has no marks.
+const DIFF_TIMEOUT: Duration = Duration::from_secs(1);
 
 use crate::info::git_raw;
 
@@ -37,7 +43,8 @@ pub fn file_marks(path: &Path) -> Option<Marks> {
     let worktree = String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned();
 
     let head = git_raw(dir, &["cat-file", "-p", &format!("HEAD:./{name}")], BLAME_LIMIT)?;
-    let blame = git_raw(dir, &["blame", "--porcelain", "--no-textconv", "HEAD", "--", name], BLAME_LIMIT)?;
+    // --incremental: one header per group of lines and no line text, so a large file stays far below the limit.
+    let blame = git_raw(dir, &["blame", "--incremental", "--no-textconv", "HEAD", "--", name], BLAME_LIMIT)?;
     let (head_commit, commit_time, commit_author) = parse_blame(&blame);
     let index = git_raw(dir, &["cat-file", "-p", &format!(":./{name}")], BLAME_LIMIT)?;
 
@@ -45,7 +52,13 @@ pub fn file_marks(path: &Path) -> Option<Marks> {
 
     // A working-file line that HEAD also has (unchanged since that commit) takes the commit of its HEAD line.
     let mut head_line: Vec<Option<usize>> = vec![None; lines];
-    for op in TextDiff::from_lines(&head, &worktree).ops() {
+    let started = std::time::Instant::now();
+    let head_diff = TextDiff::configure().algorithm(Algorithm::Patience).timeout(DIFF_TIMEOUT).diff_lines(&head, &worktree);
+    let head_ops: Vec<_> = head_diff.ops().to_vec();
+    if started.elapsed() >= DIFF_TIMEOUT {
+        return None;
+    }
+    for op in &head_ops {
         if op.tag() == DiffTag::Equal {
             for (j, k) in op.old_range().zip(op.new_range()) {
                 if let Some(slot) = head_line.get_mut(k) {
@@ -57,7 +70,13 @@ pub fn file_marks(path: &Path) -> Option<Marks> {
 
     // A working-file line that differs from the index is not staged.
     let mut unstaged = vec![false; lines];
-    for op in TextDiff::from_lines(&index, &worktree).ops() {
+    let started = std::time::Instant::now();
+    let index_diff = TextDiff::configure().algorithm(Algorithm::Patience).timeout(DIFF_TIMEOUT).diff_lines(&index, &worktree);
+    let index_ops: Vec<_> = index_diff.ops().to_vec();
+    if started.elapsed() >= DIFF_TIMEOUT {
+        return None;
+    }
+    for op in &index_ops {
         if matches!(op.tag(), DiffTag::Insert | DiffTag::Replace) {
             for k in op.new_range() {
                 if let Some(slot) = unstaged.get_mut(k) {
@@ -116,7 +135,8 @@ fn parse_blame(text: &str) -> (Vec<Option<String>>, HashMap<String, i64>, HashMa
             authors.entry(current.clone()).or_insert_with(|| name.to_string());
             continue;
         }
-        // A group header: `<hash> <original line> <final line> [<lines in group>]`.
+        // A group header: `<hash> <original line> <final line> [<lines in group>]`. The group covers
+        // `final line` .. `final line + lines in group - 1`; a porcelain header without the count covers one line.
         let mut parts = line.split(' ');
         let (Some(hash), Some(_), Some(final_line)) = (parts.next(), parts.next(), parts.next()) else {
             continue;
@@ -125,14 +145,18 @@ fn parse_blame(text: &str) -> (Vec<Option<String>>, HashMap<String, i64>, HashMa
             continue;
         }
         let Ok(final_line) = final_line.parse::<usize>() else { continue };
+        let count = parts.next().and_then(|c| c.parse::<usize>().ok()).unwrap_or(1);
         current = hash.to_string();
         if final_line == 0 {
             continue;
         }
-        if lines.len() < final_line {
-            lines.resize(final_line, None);
+        let end = final_line - 1 + count;
+        if lines.len() < end {
+            lines.resize(end, None);
         }
-        lines[final_line - 1] = Some(hash.to_string());
+        for slot in &mut lines[final_line - 1..end] {
+            *slot = Some(hash.to_string());
+        }
     }
     (lines, times, authors)
 }
@@ -150,8 +174,9 @@ mod tests {
     fn ut_38_parse_blame_reads_each_line_commit_and_its_time() {
         let zero = "0".repeat(40);
         let a = "a".repeat(40);
+        // incremental format: a group header covers its lines (`final line` and `lines in group`)
         let text = format!(
-            "{a} 1 1 2\nauthor x\ncommitter-time 100\n\tone\n{a} 2 2\n\ttwo\n{zero} 3 3 1\nauthor Not Committed Yet\ncommitter-time 200\n\tthree\n"
+            "{a} 1 1 2\nauthor x\ncommitter-time 100\nfilename a.md\n{zero} 3 3 1\nauthor Not Committed Yet\ncommitter-time 200\nfilename a.md\n"
         );
         let text = text.replace("author x\n", "author Ann\n");
         let (lines, times, authors) = parse_blame(&text);
