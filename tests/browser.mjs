@@ -1167,6 +1167,54 @@ checks['AC-116'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-117: Expand all opens every node of the JSON tree and builds its children; Collapse all closes them. The
+// two buttons are off in the Text view (PRD 7.4).
+checks['AC-117'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/data.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    const before = await q("document.querySelectorAll('#preview .jt details[open]').length");
+    await q("document.querySelector('.json-bar button[data-tree-action=expand]').click(); true");
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .jt-value.jt-number').length === 3"), 5000, 50);
+    const expanded = await q(`(function () {
+      var all = document.querySelectorAll('#preview .jt details');
+      return { nodes: all.length, open: Array.prototype.filter.call(all, function (d) { return d.open; }).length,
+               numbers: document.querySelectorAll('#preview .jt-value.jt-number').length };
+    })()`);
+    await q("document.querySelector('.json-bar button[data-tree-action=collapse]').click(); true");
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .jt details[open]').length === 0"), 5000, 50);
+    const collapsed = await q("document.querySelectorAll('#preview .jt details[open]').length");
+    await q("document.querySelector('.json-bar button[data-mode=text]').click(); true");
+    await waitFor(() => p.ev("document.querySelector('.json-bar button[data-tree-action=expand]').disabled"), 5000, 50);
+    const textMode = await q("[document.querySelector('.json-bar button[data-tree-action=expand]').disabled, document.querySelector('.json-bar button[data-tree-action=collapse]').disabled]");
+    const ok = before === 1 && expanded.nodes > 1 && expanded.open === expanded.nodes && expanded.numbers === 3
+      && collapsed === 0 && textMode[0] === true && textMode[1] === true;
+    return [ok, JSON.stringify({ before, expanded, collapsed, textMode })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-118: on a chunked text preview, G reaches the end of the file in one press (the rest of the chunks load
+// as it scrolls), and g goes back to the top (PRD 7.5).
+checks['AC-118'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/long.jsonl'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length === 400"), 8000, 50);
+    await p.key('G', 'KeyG', 71);
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length === 1000"), 8000, 50);
+    await sleep(100);
+    const end = await q("(function () { var m = document.getElementById('main'); return { atEnd: m.scrollTop + m.clientHeight >= m.scrollHeight - 2, rows: document.querySelectorAll('#preview .tl').length, last: document.querySelector('#preview .tl:last-child .tn').textContent }; })()");
+    await p.key('g', 'KeyG', 71);
+    await sleep(150);
+    const top = await q("document.getElementById('main').scrollTop");
+    const ok = end.atEnd === true && end.rows === 1000 && end.last === '1000' && top === 0;
+    return [ok, JSON.stringify({ end, top })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-111: a JSONL file is listed with its JSONL badge and shown as plain text (one line per value), not
 // highlighted; like the other text previews it is refused on /files/* (PRD 7.4).
 checks['AC-111'] = async (cdp) => {

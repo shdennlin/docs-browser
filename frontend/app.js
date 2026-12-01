@@ -833,8 +833,11 @@
       clear(view);
       if (mode === 'tree' && parsed.ok) view.appendChild(renderJsonTree(parsed.value));
       else renderTextRows(text, path, token, view);
-      Array.prototype.forEach.call(bar.querySelectorAll('button'), function (b) {
+      Array.prototype.forEach.call(bar.querySelectorAll('button[data-mode]'), function (b) {
         b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+      });
+      Array.prototype.forEach.call(bar.querySelectorAll('button[data-tree-action]'), function (b) {
+        b.disabled = mode !== 'tree';
       });
     }
     ['Tree', 'Text'].forEach(function (label) {
@@ -846,6 +849,19 @@
       b.addEventListener('click', function () { show(b.dataset.mode); });
       bar.appendChild(b);
     });
+    // Expand all builds every node's children (the whole tree is in the DOM); collapse all keeps them built.
+    [['expand', 'Expand all'], ['collapse', 'Collapse all']].forEach(function (action) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.treeAction = action[0];
+      b.textContent = action[1];
+      b.addEventListener('click', function () {
+        var root = view.querySelector('.jt > details');
+        if (!root) return;
+        if (action[0] === 'expand') openJsonTree(root); else closeJsonTree(root);
+      });
+      bar.appendChild(b);
+    });
     if (!parsed.ok) {
       var note = document.createElement('span');
       note.className = 'json-note';
@@ -853,6 +869,19 @@
       bar.appendChild(note);
     }
     show(parsed.ok ? jsonViewChoice : 'text');
+  }
+
+  // Opens a node and, recursively, every node under it. Each node builds its children when it opens.
+  function openJsonTree(node) {
+    if (node.jtFill) node.jtFill();
+    node.open = true;
+    Array.prototype.forEach.call(node.children, function (c) {
+      if (c.tagName === 'DETAILS') openJsonTree(c);
+    });
+  }
+  function closeJsonTree(node) {
+    node.open = false;
+    Array.prototype.forEach.call(node.querySelectorAll('details'), function (c) { c.open = false; });
   }
 
   function renderJsonTree(value) {
@@ -889,6 +918,7 @@
           d.appendChild(jsonNode(array ? String(k) : k, value[k], depth + 1, array));
         });
       }
+      d.jtFill = fill;
       d.addEventListener('toggle', function () { if (d.open) fill(); });
       if (depth === 0) { d.open = true; fill(); }
       return d;
@@ -959,7 +989,13 @@
     if (next >= lines.length) { sentinel.remove(); return; }
     // When the sentinel after the last row is in view, the next chunk is added. Re-observing makes the browser
     // report the sentinel again, so a tall window fills with several chunks at once.
-    textChunker = { observer: null };
+    textChunker = { observer: null, next: null };
+    // Adds the next chunk (used by the observer and by G); returns whether more rows remain.
+    textChunker.next = function () {
+      var more = appendChunk();
+      if (!more) { stopTextChunks(); sentinel.remove(); }
+      return more;
+    };
     textChunker.observer = new IntersectionObserver(function (entries) {
       if (token !== state.token || !textChunker) return stopTextChunks();
       if (!entries[0].isIntersecting) return;
@@ -980,6 +1016,21 @@
   function stopTextChunks() {
     if (textChunker) textChunker.observer.disconnect();
     textChunker = null;
+  }
+  // G on a chunked preview: load the remaining chunks a frame at a time and keep scrolling to the bottom, so
+  // the end is reached in one press (PRD 7.5). Stops if another file is shown meanwhile.
+  function scrollToEnd() {
+    var main = $('#main');
+    var mine = textChunker;
+    if (!mine) { main.scrollTop = main.scrollHeight; return; }
+    (function step() {
+      if (textChunker !== mine) return;
+      var more = mine.next();
+      main.scrollTop = main.scrollHeight;
+      if (more) { requestAnimationFrame(step); return; }
+      // the last chunk changes the height after this layout: scroll once more when the frame is laid out
+      requestAnimationFrame(function () { main.scrollTop = main.scrollHeight; });
+    })();
   }
 
   // CSV files are a read-only table, like a spreadsheet (PRD 7.4). Every cell is written with textContent, so
@@ -1972,7 +2023,7 @@
       case 'j': main.scrollBy(0, 80); break;
       case 'k': main.scrollBy(0, -80); break;
       case 'g': main.scrollTop = 0; break;
-      case 'G': main.scrollTop = main.scrollHeight; break;
+      case 'G': scrollToEnd(); break;
       case 'o': setPinned(!outlineWrap.classList.contains('pinned'), true); break;
       case 'd': switchTheme(effectiveDark() ? 'light' : 'dark', true); break;
       case 'c': if (state.current) copyChosen('name'); break;
