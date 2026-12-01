@@ -71,6 +71,14 @@ pub(crate) fn git_raw(dir: &Path, args: &[&str], limit: u64) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // The output is read while git runs. Waiting first would deadlock once git fills the pipe buffer (about
+    // 64 KiB): git blocks on the write, the wait times out, and a large answer is lost (measured: a blame of a
+    // 1.3 MB file took the full time limit).
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        stdout.take(limit).read_to_string(&mut out).ok().map(|_| out)
+    });
     let start = std::time::Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -86,10 +94,9 @@ pub(crate) fn git_raw(dir: &Path, args: &[&str], limit: u64) -> Option<String> {
     if !status.success() {
         return None;
     }
-    let mut out = String::new();
-    child.stdout.take()?.take(limit).read_to_string(&mut out).ok()?;
-    Some(out)
+    reader.join().ok().flatten()
 }
+
 
 /// The paths git ignores under `root` (PRD 7.3), relative to `root` and `/` separated: a folder that is
 /// ignored as a whole is listed once (without its trailing `/`), and so are ignored files. Tracked files
@@ -250,5 +257,21 @@ mod tests {
         fs::write(&f, "two").unwrap();
         assert!(read(&f).unwrap().git.unwrap().dirty);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// UT-43: a list longer than the pipe buffer (about 64 KiB) is read in full, not lost to the time limit.
+    #[test]
+    fn ut_43_a_large_git_answer_is_read_in_full() {
+        let dir = crate::testutil::TestDir::new("ut43");
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir.path).args(args).status().unwrap();
+        assert!(git(&["init", "-q"]).success());
+        dir.write(".gitignore", "ignored-*.md\n");
+        for i in 0..2000 {
+            dir.write(&format!("ignored-{i:04}-{}.md", "x".repeat(40)), "x");
+        }
+        let started = std::time::Instant::now();
+        let ignored = ignored_paths(&dir.path);
+        assert_eq!(ignored.len(), 2000);
+        assert!(started.elapsed() < GIT_TIMEOUT, "read before the time limit");
     }
 }
