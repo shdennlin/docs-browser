@@ -155,6 +155,8 @@ printf '%s' 'JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4
 cat > docs/data.json <<'JSON'
 {"name": "fixture", "items": [1, 2, 3], "token": "fake-not-a-secret"}
 JSON
+# A JSON file that is not valid (PRD 7.4): shown as text with a note; the Tree button is off.
+printf '{"a": 1,\n  "b": [1, 2\n' > docs/broken.json
 cat > docs/config.yaml <<'YAML'
 service:
   name: fixture

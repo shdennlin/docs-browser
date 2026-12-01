@@ -810,6 +810,102 @@
     var text = await res.text();
     if (token !== state.token) return;
     if (L.isCsv(path)) return renderCsv(text, path, token);
+    if (L.isJson(path)) return renderJson(text, path, token);
+    return renderTextRows(text, path, token);
+  }
+
+  // JSON (PRD 7.4): a tree of folding nodes (Tree, the default) or the text rows (Text). A file that is not valid
+  // JSON is shown as text, with a note. A node builds its children the first time it opens. The choice is kept
+  // for the page.
+  var jsonViewChoice = 'tree';
+  function renderJson(text, path, token) {
+    var parsed = L.parseJson(text);
+    stopTextChunks();
+    clear(els.preview);
+    var bar = document.createElement('div');
+    bar.className = 'json-bar';
+    var view = document.createElement('div');
+    view.className = 'json-view';
+    els.preview.appendChild(bar);
+    els.preview.appendChild(view);
+    function show(mode) {
+      jsonViewChoice = mode;
+      clear(view);
+      if (mode === 'tree' && parsed.ok) view.appendChild(renderJsonTree(parsed.value));
+      else renderTextRows(text, path, token, view);
+      Array.prototype.forEach.call(bar.querySelectorAll('button'), function (b) {
+        b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+      });
+    }
+    ['Tree', 'Text'].forEach(function (label) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.mode = label.toLowerCase();
+      b.textContent = label;
+      if (label === 'Tree' && !parsed.ok) { b.disabled = true; b.title = 'Not valid JSON: ' + parsed.error; }
+      b.addEventListener('click', function () { show(b.dataset.mode); });
+      bar.appendChild(b);
+    });
+    if (!parsed.ok) {
+      var note = document.createElement('span');
+      note.className = 'json-note';
+      note.textContent = 'Not valid JSON, shown as text (' + parsed.error + ')';
+      bar.appendChild(note);
+    }
+    show(parsed.ok ? jsonViewChoice : 'text');
+  }
+
+  function renderJsonTree(value) {
+    var root = document.createElement('div');
+    root.className = 'jt';
+    root.appendChild(jsonNode(null, value, 0, false));
+    return root;
+  }
+  // A key: an object key coloured by its name, or an array index.
+  function jsonKey(key, isIndex) {
+    var k = document.createElement('span');
+    k.className = 'jt-key ' + (isIndex ? 'jt-index' : L.keyColorClass(key));
+    k.textContent = isIndex ? key : JSON.stringify(key) + ': ';
+    return k;
+  }
+  function jsonNode(key, value, depth, isIndex) {
+    if (value !== null && typeof value === 'object') {
+      var d = document.createElement('details');
+      d.className = 'jt-node';
+      var s = document.createElement('summary');
+      if (key !== null) s.appendChild(jsonKey(key, isIndex));
+      var count = document.createElement('span');
+      count.className = 'jt-count';
+      count.textContent = L.jsonSummary(value);
+      s.appendChild(count);
+      d.appendChild(s);
+      var built = false;
+      function fill() {
+        if (built) return;
+        built = true;
+        var array = Array.isArray(value);
+        var keys = array ? value.map(function (v, i) { return i; }) : Object.keys(value);
+        keys.forEach(function (k) {
+          d.appendChild(jsonNode(array ? String(k) : k, value[k], depth + 1, array));
+        });
+      }
+      d.addEventListener('toggle', function () { if (d.open) fill(); });
+      if (depth === 0) { d.open = true; fill(); }
+      return d;
+    }
+    var row = document.createElement('div');
+    row.className = 'jt-leaf';
+    if (key !== null) row.appendChild(jsonKey(key, isIndex));
+    var v = document.createElement('span');
+    var kind = value === null ? 'null' : typeof value;
+    v.className = 'jt-value jt-' + kind;
+    v.textContent = kind === 'string' ? JSON.stringify(value) : String(value);
+    row.appendChild(v);
+    return row;
+  }
+
+  // The text rows of a text preview (one row per line, chunked; PRD 7.4).
+  function renderTextRows(text, path, token, host) {
     // One row per line, so an edit mark can sit on its line. Each line is highlighted on its own (JSON, YAML).
     // The rows come in chunks as the reader scrolls (PRD 7.4): a 4 MB file with 190k lines is too many nodes at once.
     stopTextChunks();
@@ -824,8 +920,8 @@
     sentinel.className = 'text-more';
     pre.appendChild(code);
     pre.appendChild(sentinel);
-    clear(els.preview);
-    els.preview.appendChild(pre);
+    clear(host || els.preview);
+    (host || els.preview).appendChild(pre);
     var marksReady = fetchMarks(path, token);
     var next = 0;
     function appendChunk() {

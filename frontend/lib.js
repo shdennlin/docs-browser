@@ -415,6 +415,21 @@
     return { rows: rows, starts: starts };
   }
   function parseCsv(text) { return parseCsvRecords(text).rows; }
+  // JSON.parse for the viewer: the result, or the parser's message (a byte order mark is dropped first).
+  function parseJson(text) {
+    try {
+      return { ok: true, value: JSON.parse(String(text).replace(/^\uFEFF/, '')) };
+    } catch (e) {
+      return { ok: false, error: String(e.message) };
+    }
+  }
+  // The text of a collapsed node: "[ 12 items ]" or "{ 3 keys }".
+  function jsonSummary(value) {
+    if (Array.isArray(value)) return '[ ' + value.length + (value.length === 1 ? ' item ]' : ' items ]');
+    var n = Object.keys(value).length;
+    return '{ ' + n + (n === 1 ? ' key }' : ' keys }');
+  }
+  function isJson(path) { return ext(path) === 'json'; }
   // The lines of a text: LF or CRLF separated, a final line break adds no empty line.
   function splitLines(text) {
     var s = String(text);
@@ -457,7 +472,7 @@
   return {
     SIDEBAR_DEFAULT: SIDEBAR_DEFAULT, SIDEBAR_MIN: SIDEBAR_MIN,
     fileName: fileName, parentFolder: parentFolder,
-    parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass, keyColorClass: keyColorClass,
+    parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, parseJson: parseJson, jsonSummary: jsonSummary, isJson: isJson, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass, keyColorClass: keyColorClass,
     isCsv: isCsv,
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,

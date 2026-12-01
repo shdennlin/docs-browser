@@ -73,6 +73,29 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "N
 #tree a.selected { background: var(--sel-bg); color: var(--sel-fg); }
 /* Favorites: a star per file row and folder summary, shown on hover or when starred; the list above the tree */
 #tree li.file-row { display: flex; align-items: center; gap: 2px; }
+/* JSON tree view (PRD 7.4) */
+.json-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 12px; }
+.json-bar button { font: inherit; padding: 2px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--control-bg); color: var(--fg); cursor: pointer; }
+.json-bar button[aria-pressed="true"] { background: var(--sel-bg); color: var(--sel-fg); border-color: var(--sel-bg); }
+.json-bar button:disabled { opacity: .5; cursor: default; }
+.json-note { color: var(--muted); }
+.jt { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; }
+.jt details { margin-left: 16px; }
+.jt details > summary { cursor: pointer; list-style-position: outside; }
+.jt-count { color: var(--muted); margin-left: 6px; }
+.jt-leaf { margin-left: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.jt-index { color: var(--muted); }
+.jt-string { color: #4aa85a; }
+.jt-number { color: #3d9be0; }
+.jt-boolean { color: #9a6fe0; }
+.jt-null { color: var(--muted); font-style: italic; }
+#preview .jt-key.rk0 { color: #e0605a; }
+#preview .jt-key.rk1 { color: #d9963a; }
+#preview .jt-key.rk2 { color: #4aa85a; }
+#preview .jt-key.rk3 { color: #3d9be0; }
+#preview .jt-key.rk4 { color: #9a6fe0; }
+#preview .jt-key.rk5 { color: #e0609e; }
+
 /* JSON keys in a rainbow, one colour per key name (PRD 7.4) */
 #preview .tc .rk0 { color: #e0605a; }
 #preview .tc .rk1 { color: #d9963a; }

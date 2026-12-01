@@ -1133,6 +1133,40 @@ checks['AC-115'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-116: a JSON file opens as a tree (PRD 7.4): folding nodes with the key colours and value types; the Text
+// button shows the text rows; a file that is not valid JSON shows the text with a note and no Tree.
+checks['AC-116'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/data.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    const tree = await q(`(function () {
+      var root = document.querySelector('#preview .jt > details');
+      var keys = Array.prototype.map.call(root.querySelectorAll(':scope > .jt-leaf .jt-key, :scope > details > summary .jt-key'), function (k) { return k.textContent; });
+      return { open: root.open, keys: keys, types: Array.prototype.map.call(document.querySelectorAll('#preview .jt-value'), function (v) { return v.className; }), treePressed: document.querySelector('.json-bar button[data-mode=tree]').getAttribute('aria-pressed') };
+    })()`);
+    // the items node is collapsed: its values are built only when it opens
+    const collapsed = await q("document.querySelectorAll('#preview .jt-value.jt-number').length");
+    await q("document.querySelector('#preview .jt > details > details > summary').click(); true");
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .jt-value.jt-number').length === 3"), 5000, 50);
+    const opened = await q("document.querySelectorAll('#preview .jt-value.jt-number').length");
+    await q("document.querySelector('.json-bar button[data-mode=text]').click(); true");
+    await waitFor(() => p.ev("!!document.querySelector('#preview pre.text-preview code')"), 5000, 50);
+    const text = await q("document.querySelector('#preview pre.text-preview code').textContent.indexOf('\"name\": \"fixture\"') !== -1");
+    await p.goto('/?file=docs/broken.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('.json-note')"), 5000, 50);
+    const broken = await q(`(function () {
+      return { note: document.querySelector('.json-note').textContent, treeDisabled: document.querySelector('.json-bar button[data-mode=tree]').disabled, text: !!document.querySelector('#preview pre.text-preview code') };
+    })()`);
+    const ok = tree.open === true && tree.keys.indexOf('"name": ') !== -1 && tree.keys.indexOf('"items": ') !== -1
+      && tree.types.some(function (c) { return c.indexOf('jt-string') !== -1; }) && collapsed === 0 && opened === 3
+      && tree.treePressed === 'true' && text === true
+      && broken.note.indexOf('Not valid JSON') === 0 && broken.treeDisabled === true && broken.text === true;
+    return [ok, JSON.stringify({ tree, collapsed, opened, text, broken })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-111: a JSONL file is listed with its JSONL badge and shown as plain text (one line per value), not
 // highlighted; like the other text previews it is refused on /files/* (PRD 7.4).
 checks['AC-111'] = async (cdp) => {
@@ -1656,6 +1690,8 @@ checks['AC-98'] = async (cdp) => {
     await p.goto('/'); await p.ready();
     const tree = await q("[...document.querySelectorAll('#tree a[data-path]')].filter(a => /data\\.json$|config\\.yaml$/.test(a.dataset.path)).map(a => ({ p: a.dataset.path, badge: (a.querySelector('.badge') || {}).title }))");
     await p.goto('/?file=docs/data.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('.json-bar button[data-mode=tree]')"), 5000, 50);
+    await q("document.querySelector('.json-bar button[data-mode=text]').click(); true"); // the text view (the tree is the default)
     await waitFor(() => p.ev("!!document.querySelector('#preview pre.text-preview code')"), 5000, 50);
     const json = await q("(function () { var c = document.querySelector('#preview pre.text-preview code'); return { text: c.textContent, highlighted: c.querySelectorAll('span').length > 0, cls: c.className }; })()");
     await p.goto('/?file=docs/config.yaml'); await p.ready();
