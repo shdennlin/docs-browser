@@ -1032,17 +1032,32 @@ checks['AC-112'] = async (cdp) => {
       var by = function (text) { return blocks.find(function (b) { return b.textContent.trim() === text; }); };
       var one = by('one'), two = by('TWO'), three = by('THREE');
       return {
-        oneClass: one.className, oneTitle: one.title,
-        twoClass: two.className, twoTitle: two.title,
-        threeClass: three.className, threeTitle: three.title
+        oneClass: one.className, oneTitle: one.dataset.editText,
+        twoClass: two.className, twoTitle: two.dataset.editText,
+        threeClass: three.className, threeTitle: three.dataset.editText
       };
     })()`);
+    // hovering the block shows the popover at once (no native tooltip): dispatch the mouseover the browser sends
+    // the pointer at (600, 300): the popover sits beside it, inside the window
+    await q(`(function () {
+      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return b.textContent.trim() === 'TWO'; });
+      two.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 600, clientY: 300 }));
+      return true;
+    })()`);
+    await sleep(60);
+    const pop = await q(`(function () {
+      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return b.textContent.trim() === 'TWO'; });
+      var p = document.getElementById('edit-popover');
+      var b = p.getBoundingClientRect();
+      return { shown: !p.hidden, text: p.textContent, native: two.hasAttribute('title'), left: b.left, top: b.top, inside: b.left >= 600 && b.top >= 300 && b.right <= innerWidth && b.bottom <= innerHeight };
+    })()`);
     const untracked = await q("fetch('/api/marks?path=repo-demo/b.md').then(function (x) { return x.status })");
-    const ok = r.oneClass === '' && /ago$/.test(r.oneTitle)
+    const ok = r.oneClass === '' && /^T, \d+ years? ago$/.test(r.oneTitle)
       && r.twoClass === 'edit-s' && r.twoTitle.indexOf('Uncommitted changes, staged') === 0
       && r.threeClass === 'edit-u' && r.threeTitle.indexOf('Uncommitted changes, not staged') === 0
+      && pop.shown === true && pop.text.indexOf('Uncommitted changes, staged') === 0 && pop.native === false && pop.inside === true
       && untracked === 404;
-    return [ok, JSON.stringify({ ...r, untracked })];
+    return [ok, JSON.stringify({ ...r, pop, untracked })];
   } finally { await p.close(); }
 };
 
@@ -1055,13 +1070,13 @@ checks['AC-113'] = async (cdp) => {
     await waitFor(() => p.ev("!!document.querySelector('#preview .tl.edit-u')"), 8000, 100);
     const jsonl = await q(`(function () {
       var rows = Array.prototype.slice.call(document.querySelectorAll('#preview .tl'));
-      return { count: rows.length, classes: rows.map(function (r) { return r.className; }), title: rows[1].title };
+      return { count: rows.length, classes: rows.map(function (r) { return r.className; }), title: rows[1].dataset.editText };
     })()`);
     await p.goto('/?file=repo-demo/sheet.csv'); await p.ready();
     await waitFor(() => p.ev("!!document.querySelector('#preview .csv-table tr.edit-s')"), 8000, 100);
     const csv = await q(`(function () {
       var trs = Array.prototype.slice.call(document.querySelectorAll('#preview .csv-table tbody tr'));
-      return trs.map(function (t) { return t.className + '|' + (t.title || ''); });
+      return trs.map(function (t) { return t.className + '|' + (t.dataset.editText || ''); });
     })()`);
     const html = await q("fetch('/api/marks?path=docs/flow.html').then(function (x) { return x.status })");
     const ok = jsonl.count === 2 && jsonl.classes[0] === 'tl' && jsonl.classes[1] === 'tl edit-u'

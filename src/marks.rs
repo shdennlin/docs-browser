@@ -20,6 +20,8 @@ pub struct Marks {
     pub times: Vec<Option<i64>>,
     /// Per line: `c` committed, `s` changed and staged, `u` changed and not staged.
     pub states: String,
+    /// Per line, the author of its commit (the name git records), or `null` for a line not committed yet.
+    pub authors: Vec<Option<String>>,
 }
 
 /// The marks of `path`, a file inside a git repository. `None` when the file is not committed, git is missing,
@@ -36,7 +38,7 @@ pub fn file_marks(path: &Path) -> Option<Marks> {
 
     let head = git_raw(dir, &["cat-file", "-p", &format!("HEAD:./{name}")], BLAME_LIMIT)?;
     let blame = git_raw(dir, &["blame", "--porcelain", "--no-textconv", "HEAD", "--", name], BLAME_LIMIT)?;
-    let (head_commit, commit_time) = parse_blame(&blame);
+    let (head_commit, commit_time, commit_author) = parse_blame(&blame);
     let index = git_raw(dir, &["cat-file", "-p", &format!(":./{name}")], BLAME_LIMIT)?;
 
     let lines = worktree.split_inclusive('\n').count();
@@ -67,9 +69,15 @@ pub fn file_marks(path: &Path) -> Option<Marks> {
 
     let mut times = Vec::with_capacity(lines);
     let mut states = String::with_capacity(lines);
+    let mut authors = Vec::with_capacity(lines);
     for k in 0..lines {
         let commit = head_line[k].and_then(|j| head_commit.get(j).cloned().flatten());
         let uncommitted = commit.as_deref().map_or(true, is_zero_hash);
+        authors.push(if uncommitted {
+            None
+        } else {
+            commit.as_ref().and_then(|c| commit_author.get(c).cloned())
+        });
         let state = if unstaged[k] {
             'u'
         } else if uncommitted {
@@ -85,13 +93,14 @@ pub fn file_marks(path: &Path) -> Option<Marks> {
         times.push(time);
         states.push(state);
     }
-    Some(Marks { times, states })
+    Some(Marks { times, states, authors })
 }
 
-/// The commit of each line in blame order, and the committer time of each commit.
-fn parse_blame(text: &str) -> (Vec<Option<String>>, HashMap<String, i64>) {
+/// The commit of each line in blame order, the committer time of each commit, and its author's name.
+fn parse_blame(text: &str) -> (Vec<Option<String>>, HashMap<String, i64>, HashMap<String, String>) {
     let mut lines: Vec<Option<String>> = Vec::new();
     let mut times = HashMap::new();
+    let mut authors = HashMap::new();
     let mut current = String::new();
     for line in text.lines() {
         if line.starts_with('\t') {
@@ -101,6 +110,10 @@ fn parse_blame(text: &str) -> (Vec<Option<String>>, HashMap<String, i64>) {
             if let Ok(t) = t.parse::<i64>() {
                 times.entry(current.clone()).or_insert(t);
             }
+            continue;
+        }
+        if let Some(name) = line.strip_prefix("author ") {
+            authors.entry(current.clone()).or_insert_with(|| name.to_string());
             continue;
         }
         // A group header: `<hash> <original line> <final line> [<lines in group>]`.
@@ -121,7 +134,7 @@ fn parse_blame(text: &str) -> (Vec<Option<String>>, HashMap<String, i64>) {
         }
         lines[final_line - 1] = Some(hash.to_string());
     }
-    (lines, times)
+    (lines, times, authors)
 }
 
 fn is_zero_hash(hash: &str) -> bool {
@@ -140,9 +153,11 @@ mod tests {
         let text = format!(
             "{a} 1 1 2\nauthor x\ncommitter-time 100\n\tone\n{a} 2 2\n\ttwo\n{zero} 3 3 1\nauthor Not Committed Yet\ncommitter-time 200\n\tthree\n"
         );
-        let (lines, times) = parse_blame(&text);
+        let text = text.replace("author x\n", "author Ann\n");
+        let (lines, times, authors) = parse_blame(&text);
         assert_eq!(lines, vec![Some(a.clone()), Some(a.clone()), Some(zero)]);
         assert_eq!(times.get(&a), Some(&100));
+        assert_eq!(authors.get(&a).map(String::as_str), Some("Ann"));
     }
 
     /// UT-39: in a real repository a line is `c` when committed, `s` when changed and staged, `u` when changed
