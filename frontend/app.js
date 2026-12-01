@@ -2034,6 +2034,7 @@
       case ']': stepTab(1); break;
       case 'j': main.scrollBy(0, 80); break;
       case 'k': main.scrollBy(0, -80); break;
+      case 'q': closeTab(state.active); break; // as Alt W: a pinned tab stays
       case 'g': main.scrollTop = 0; break;
       case 'G': scrollToEnd(); break;
       case 'o': setPinned(!outlineWrap.classList.contains('pinned'), true); break;

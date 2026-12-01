@@ -1236,6 +1236,30 @@ checks['AC-119'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-120: q closes the current tab, as Alt W does; a pinned tab stays (PRD 7.5).
+checks['AC-120'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/'); await p.ready();
+    await q("Object.keys(localStorage).filter(k => k.indexOf('docs-browser.tabs.') === 0).forEach(k => localStorage.removeItem(k)); true"); // remembered tabs from earlier checks
+    await p.goto('/?file=docs/code.md'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#tabs .tab').length === 1"), 5000, 50);
+    await p.key('q', 'KeyQ', 81);
+    await waitFor(() => p.ev("document.querySelectorAll('#tabs .tab').length === 0"), 5000, 50);
+    const closed = await q("document.querySelectorAll('#tabs .tab').length");
+    await p.goto('/?file=docs/code.md'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#tabs .tab').length === 1"), 5000, 50);
+    await q("document.querySelector('#tabs .tab .tab-pin').click(); true");
+    await sleep(100);
+    await p.key('q', 'KeyQ', 81);
+    await sleep(150);
+    const pinned = await q("document.querySelectorAll('#tabs .tab').length");
+    const ok = closed === 0 && pinned === 1;
+    return [ok, JSON.stringify({ closed, pinned })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-111: a JSONL file is listed with its JSONL badge and shown as plain text (one line per value), not
 // highlighted; like the other text previews it is refused on /files/* (PRD 7.4).
 checks['AC-111'] = async (cdp) => {
