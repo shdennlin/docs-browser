@@ -34,11 +34,11 @@
   function isPdf(path) { return inList(PDF, ext(path)); }
   function isPreviewText(path) { return inList(PREVIEW_TEXT, ext(path)); }
   function isCsv(path) { return ext(path) === 'csv'; }
-  // The highlighting language of a text preview (highlight.js name), or null for no highlighting (CSV, JSONL:
-  // one JSON value per line, which a JSON highlighter would flag as errors).
+  // The highlighting language of a text preview (highlight.js name), or null for no highlighting (CSV). JSONL is
+  // highlighted as JSON line by line: each line is one complete JSON value.
   function textLanguage(path) {
-    if (ext(path) === 'csv' || ext(path) === 'jsonl') return null;
-    return ext(path) === 'json' ? 'json' : 'yaml';
+    if (ext(path) === 'csv') return null;
+    return (ext(path) === 'json' || ext(path) === 'jsonl') ? 'json' : 'yaml';
   }
   // The small label before a tree entry: its CSS class and its text (PRD 7.3).
   // The type of a listed file: its CSS class, its name (the tooltip) and its icon file (frontend/icons,
@@ -435,6 +435,12 @@
   // The tint class of a column; the palette has this many classes in style.css (rb0 .. rb5).
   var RAINBOW_COUNT = 6;
   function rainbowClass(index) { return 'rb' + (index % RAINBOW_COUNT); }
+  // A JSON key gets the same colour wherever it appears (PRD 7.4): a hash of its name, modulo the palette size.
+  function keyColorClass(name) {
+    var h = 0;
+    for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+    return 'rk' + (h % RAINBOW_COUNT);
+  }
 
   // ---------------------------------------------------------------- copy menu (PRD 7.4)
   // The last part of a path: 'docs/a.md' -> 'a.md'.
@@ -451,7 +457,7 @@
   return {
     SIDEBAR_DEFAULT: SIDEBAR_DEFAULT, SIDEBAR_MIN: SIDEBAR_MIN,
     fileName: fileName, parentFolder: parentFolder,
-    parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass,
+    parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass, keyColorClass: keyColorClass,
     isCsv: isCsv,
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,

@@ -841,7 +841,11 @@
         var body = document.createElement('span');
         body.className = 'tc';
         if (hl) {
-          try { body.innerHTML = window.hljs.highlight(line, { language: lang, ignoreIllegals: true }).value; } catch (e) { body.textContent = line; }
+          try {
+            body.innerHTML = window.hljs.highlight(line, { language: lang, ignoreIllegals: true }).value;
+            // JSON keys get a rainbow colour by name (PRD 7.4)
+            body.querySelectorAll('.hljs-attr').forEach(function (k) { k.classList.add(L.keyColorClass(k.textContent)); });
+          } catch (e) { body.textContent = line; }
         } else {
           body.textContent = line;
         }

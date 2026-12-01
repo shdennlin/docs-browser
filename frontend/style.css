@@ -73,6 +73,14 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "N
 #tree a.selected { background: var(--sel-bg); color: var(--sel-fg); }
 /* Favorites: a star per file row and folder summary, shown on hover or when starred; the list above the tree */
 #tree li.file-row { display: flex; align-items: center; gap: 2px; }
+/* JSON keys in a rainbow, one colour per key name (PRD 7.4) */
+#preview .tc .rk0 { color: #e0605a; }
+#preview .tc .rk1 { color: #d9963a; }
+#preview .tc .rk2 { color: #4aa85a; }
+#preview .tc .rk3 { color: #3d9be0; }
+#preview .tc .rk4 { color: #9a6fe0; }
+#preview .tc .rk5 { color: #e0609e; }
+
 /* the sentinel of a chunked text preview (PRD 7.4) */
 .text-more { height: 1px; }
 

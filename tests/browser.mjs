@@ -1108,6 +1108,31 @@ checks['AC-114'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-115: JSON keys are coloured by name (PRD 7.4): every key has a rainbow class, and the same key has the same
+// class on every line (events.jsonl has `event` and `n` on both lines).
+checks['AC-115'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/events.jsonl'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl .hljs-attr').length > 0"), 8000, 50);
+    const keys = await q(`(function () {
+      return Array.prototype.map.call(document.querySelectorAll('#preview .tl .hljs-attr'), function (k) {
+        return { name: k.textContent, cls: (k.className.match(/rk[0-5]/) || [''])[0] };
+      });
+    })()`);
+    const byName = {};
+    let consistent = true;
+    keys.forEach(function (k) {
+      if (!k.cls) consistent = false;
+      if (byName[k.name] && byName[k.name] !== k.cls) consistent = false;
+      byName[k.name] = k.cls;
+    });
+    const ok = keys.length === 4 && consistent && byName['"event"'] !== undefined && byName['"n"'] !== undefined;
+    return [ok, JSON.stringify({ count: keys.length, byName, consistent })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-111: a JSONL file is listed with its JSONL badge and shown as plain text (one line per value), not
 // highlighted; like the other text previews it is refused on /files/* (PRD 7.4).
 checks['AC-111'] = async (cdp) => {
@@ -1124,7 +1149,7 @@ checks['AC-111'] = async (cdp) => {
     })()`);
     const files = await q("fetch('/files/docs/events.jsonl').then(function (x) { return x.status })");
     const ok = r.text.indexOf('"event": "start"') !== -1 && r.text.indexOf('"event": "stop"') !== -1
-      && r.highlighted === false && r.badge === 'JSONL' && r.src === '/icons/json.svg' && files === 404;
+      && r.highlighted === true && r.badge === 'JSONL' && r.src === '/icons/json.svg' && files === 404;
     return [ok, JSON.stringify({ ...r, files })];
   } finally { await p.close(); }
 };
