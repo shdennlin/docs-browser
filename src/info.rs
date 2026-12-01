@@ -57,7 +57,7 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// Like `git`, but the stdout is returned as it is (NUL-separated lists keep their first and last names).
-fn git_raw(dir: &Path, args: &[&str], limit: u64) -> Option<String> {
+pub(crate) fn git_raw(dir: &Path, args: &[&str], limit: u64) -> Option<String> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)

@@ -55,6 +55,33 @@
     return { cls: 'md', label: 'Markdown', src: '/icons/markdown.svg' };
   }
 
+  // ---------------------------------------------------------------- edit marks (PRD 7.4)
+  // The marks of a file from /api/marks: `times` (seconds, or null when not committed) and `states` (one
+  // character per line: 'c' committed, 's' changed and staged, 'u' changed and not staged).
+  // A block covers the 1-based lines start..end. Its state is 'u' if any line is 'u', else 's' if any is 's'.
+  // Its time is the newest committed time among its lines.
+  function blockMark(marks, start, end) {
+    var state = null, time = null;
+    for (var n = start; n <= end; n++) {
+      var i = n - 1;
+      var s = marks.states.charAt(i);
+      if (s === 'u') state = 'u';
+      else if (s === 's' && state !== 'u') state = 's';
+      var t = marks.times[i];
+      if (typeof t === 'number' && (time === null || t * 1000 > time)) time = t * 1000;
+    }
+    return { state: state, time: time };
+  }
+  // The hover text: "Uncommitted changes, staged" or "not staged" for a changed block, then the newest committed
+  // time as "N minutes ago". Empty when there is nothing to say.
+  function editMarkText(mark, now) {
+    var parts = [];
+    if (mark.state === 'u') parts.push('Uncommitted changes, not staged');
+    else if (mark.state === 's') parts.push('Uncommitted changes, staged');
+    if (mark.time !== null) parts.push(formatAgo(mark.time, now));
+    return parts.join(' · ');
+  }
+
   // ---------------------------------------------------------------- slugs (GitHub style)
   function slugify(text) {
     return String(text).trim().toLowerCase()
@@ -411,7 +438,7 @@
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,
     queryTokens: queryTokens, fuzzyMatch: fuzzyMatch, fuzzyFiles: fuzzyFiles, collectDirs: collectDirs,
-    formatAgo: formatAgo,
+    formatAgo: formatAgo, blockMark: blockMark, editMarkText: editMarkText,
     ext: ext, isMarkdown: isMarkdown, isHtml: isHtml, isSupported: isSupported,
     isImage: isPreviewImage, isPdf: isPdf, isPreviewText: isPreviewText, textLanguage: textLanguage,
     badgeFor: badgeFor,

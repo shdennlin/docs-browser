@@ -254,3 +254,14 @@ test('ut_37 JSONL: its own badge and no highlighting (one JSON value per line)',
   assert.equal(L.textLanguage('data.json'), 'json');
   assert.equal(L.isPreviewText('x.JSONL'), true);
 });
+
+test('ut_40 edit marks: a block takes the most urgent state of its lines and the newest committed time', () => {
+  const marks = { times: [1000, null, 3000, null], states: 'cscu' };
+  assert.deepEqual(L.blockMark(marks, 1, 1), { state: null, time: 1000000 });
+  assert.deepEqual(L.blockMark(marks, 2, 2), { state: 's', time: null });
+  assert.deepEqual(L.blockMark(marks, 1, 4), { state: 'u', time: 3000000 });
+  const now = 1000000 + 57 * 60 * 1000;
+  assert.equal(L.editMarkText({ state: null, time: 1000000 }, now), '57 minutes ago');
+  assert.equal(L.editMarkText({ state: 'u', time: null }, now), 'Uncommitted changes, not staged');
+  assert.equal(L.editMarkText({ state: 's', time: 1000000 }, now), 'Uncommitted changes, staged · 57 minutes ago');
+});

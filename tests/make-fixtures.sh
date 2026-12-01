@@ -256,6 +256,15 @@ if command -v git >/dev/null 2>&1; then
     printf 'ignored.md\ncache/\n' > .gitignore
     printf '# Ignored note\n' > ignored.md
     mkdir -p cache && printf '# Cached\n' > cache/note.md
+    # Edit marks (PRD 7.4): one committed file, then 'two' changed and staged, 'three' changed and not staged.
+    printf '# Marks\n\none\n\ntwo\n\nthree\n' > marks.md
+    git add marks.md
+    GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid \
+      GIT_AUTHOR_DATE='2024-01-02T03:04:05Z' GIT_COMMITTER_DATE='2024-01-02T03:04:05Z' \
+      git -c commit.gpgsign=false commit -q -m 'add the marks note'
+    printf '# Marks\n\none\n\nTWO\n\nthree\n' > marks.md
+    git add marks.md
+    printf '# Marks\n\none\n\nTWO\n\nTHREE\n' > marks.md
   )
 fi
 

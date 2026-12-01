@@ -29,6 +29,15 @@
   var md = window.markdownit({ html: false, linkify: false, typographer: false })
     .use(window.markdownitTaskLists, { enabled: false, label: false });
 
+  // Each top-level block records its source lines as data-lines="start-end" (1-based, inclusive) for the
+  // edit marks (PRD 7.4). markdown-it gives the 0-based, end-exclusive range in token.map.
+  md.core.ruler.push('block_lines', function (s) {
+    s.tokens.forEach(function (t) {
+      if (t.level !== 0 || !t.map) return;
+      t.attrSet('data-lines', (t.map[0] + 1) + '-' + t.map[1]);
+    });
+  });
+
   md.core.ruler.push('docs_links', function (s) {
     var env = s.env;
     s.tokens.forEach(function (block) {
@@ -94,17 +103,19 @@
   md.renderer.rules.fence = function (tokens, idx) {
     var token = tokens[idx];
     var lang = (token.info || '').trim().split(/\s+/)[0];
+    // The line range (data-lines) goes on the outer element, which the edit marks look for.
+    var lines = token.level === 0 && token.map ? ' data-lines="' + (token.map[0] + 1) + '-' + token.map[1] + '"' : '';
     if (lang === 'mermaid') {
-      return '<div class="mermaid-block" data-source="' + md.utils.escapeHtml(token.content) + '"></div>\n';
+      return '<div class="mermaid-block" data-source="' + md.utils.escapeHtml(token.content) + '"' + lines + '></div>\n';
     }
     var code = token.content;
     if (lang && window.hljs && window.hljs.getLanguage(lang)) {
       try {
         var out = window.hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-        return '<pre><code class="hljs language-' + md.utils.escapeHtml(lang) + '">' + out + '</code></pre>\n';
+        return '<pre' + lines + '><code class="hljs language-' + md.utils.escapeHtml(lang) + '">' + out + '</code></pre>\n';
       } catch (e) { /* fall through to plain text */ }
     }
-    return '<pre><code>' + md.utils.escapeHtml(code) + '</code></pre>\n';
+    return '<pre' + lines + '><code>' + md.utils.escapeHtml(code) + '</code></pre>\n';
   };
 
   // Dark mode uses the Dracula palette for diagrams (light mode keeps Mermaid's default theme).
@@ -695,6 +706,26 @@
     await waitForImages(els.preview, 3000);
     if (token !== state.token) return;
     scrollToHash(hash);
+    applyEditMarks(path, token); // not awaited: the marks come after the page
+  }
+
+  // Edit marks (PRD 7.4): a bar on each changed block (green: not staged, blue: staged) and, on hover, the
+  // state and the newest committed time. A file outside git has no marks (404) and shows none.
+  async function applyEditMarks(path, token) {
+    var res;
+    try { res = await fetch('/api/marks?path=' + encodeURIComponent(path)); } catch (e) { return; }
+    if (!res.ok || token !== state.token) return;
+    var marks = await res.json();
+    if (token !== state.token) return;
+    var now = Date.now();
+    els.preview.querySelectorAll('[data-lines]').forEach(function (el) {
+      var r = el.dataset.lines.split('-');
+      var mark = L.blockMark(marks, Number(r[0]), Number(r[1]));
+      if (mark.state === 'u') el.classList.add('edit-u');
+      else if (mark.state === 's') el.classList.add('edit-s');
+      var text = L.editMarkText(mark, now);
+      if (text) el.title = text;
+    });
   }
 
   // Images and PDF files are shown straight from `/files/*` (PRD 7.4). A PDF gets the same sandbox header

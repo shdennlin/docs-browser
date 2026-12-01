@@ -1019,6 +1019,33 @@ checks['AC-110'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-112: each changed Markdown block has a bar and a hover (PRD 7.4): a block staged is blue, one not staged
+// is green; an unchanged block with a committed time has the time only; an untracked file has no marks.
+checks['AC-112'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=repo-demo/marks.md'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .edit-u')"), 8000, 100);
+    const r = await q(`(function () {
+      var blocks = Array.prototype.slice.call(document.querySelectorAll('#preview [data-lines]'));
+      var by = function (text) { return blocks.find(function (b) { return b.textContent.trim() === text; }); };
+      var one = by('one'), two = by('TWO'), three = by('THREE');
+      return {
+        oneClass: one.className, oneTitle: one.title,
+        twoClass: two.className, twoTitle: two.title,
+        threeClass: three.className, threeTitle: three.title
+      };
+    })()`);
+    const untracked = await q("fetch('/api/marks?path=repo-demo/b.md').then(function (x) { return x.status })");
+    const ok = r.oneClass === '' && /ago$/.test(r.oneTitle)
+      && r.twoClass === 'edit-s' && r.twoTitle.indexOf('Uncommitted changes, staged') === 0
+      && r.threeClass === 'edit-u' && r.threeTitle.indexOf('Uncommitted changes, not staged') === 0
+      && untracked === 404;
+    return [ok, JSON.stringify({ ...r, untracked })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-111: a JSONL file is listed with its JSONL badge and shown as plain text (one line per value), not
 // highlighted; like the other text previews it is refused on /files/* (PRD 7.4).
 checks['AC-111'] = async (cdp) => {
