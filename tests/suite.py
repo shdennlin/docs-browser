@@ -158,7 +158,7 @@ def flatten(entries, prefix=""):
 
 
 # Unit tests that live in frontend/lib.test.js and run with node, not cargo.
-FRONTEND_UNIT_TESTS = {"UT-28", "UT-31", "UT-32", "UT-37"}
+FRONTEND_UNIT_TESTS = {"UT-28", "UT-31", "UT-32", "UT-37", "UT-40"}
 
 
 def node_unit_test(ctx):
@@ -520,7 +520,7 @@ def ac_36(ctx):
 CHROME_DEFAULT = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 BROWSER_IDS = ["AC-03b", "AC-04", "AC-05", "AC-06", "AC-07b", "AC-09", "AC-10", "AC-12b",
                "AC-13b", "AC-15", "AC-17", "AC-40", "AC-41", "AC-42", "AC-70", "AC-71", "AC-72", "AC-73", "AC-74", "AC-75", "AC-76", "AC-77", "AC-78", "AC-79", "AC-80", "AC-81", "AC-82", "AC-83", "AC-84", "AC-85", "AC-86", "AC-87",
-               "AC-90", "AC-92", "AC-93", "AC-95", "AC-98", "AC-99", "AC-100", "AC-101", "AC-102", "AC-103", "AC-104", "AC-105", "AC-106", "AC-107", "AC-110", "AC-111"]
+               "AC-90", "AC-92", "AC-93", "AC-95", "AC-98", "AC-99", "AC-100", "AC-101", "AC-102", "AC-103", "AC-104", "AC-105", "AC-106", "AC-107", "AC-110", "AC-111", "AC-112"]
 
 
 def run_browser(ctx, base, ids):
@@ -1127,6 +1127,8 @@ def ac_88(ctx):
     # Hold 127.0.0.1:4747 unless something (for example a docs-browser the user runs) already does; the
     # check needs only that the port is busy, and it never stops another process.
     held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # SO_REUSEADDR: connections left in TIME_WAIT on 4747 by earlier runs must not count as a busy port.
+    held.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         held.bind(("127.0.0.1", 4747))
         held.listen(1)
@@ -1141,12 +1143,13 @@ def ac_88(ctx):
         port = int(m.group(1)) if m else 0
         status = get(port, "/")[0] if port else None
         note = "note: port 4747 is busy, using" in pr.stderr()
+        # The explicit busy port is checked while the port is still held (the listener closes below).
+        code, _, err = run_cli(ctx, [FIXTURE_SITE, "--port", "4747"])
     finally:
         if pr:
             pr.stop()
         if held:
             held.close()
-    code, _, err = run_cli(ctx, [FIXTURE_SITE, "--port", "4747"])
     moved = 4747 < port <= 4766 and status == 200 and note
     explicit = code == 1 and "error: cannot bind 127.0.0.1:4747" in err
     return moved and explicit, f"moved to {port} status={status} note={note}; explicit busy port: exit={code}"

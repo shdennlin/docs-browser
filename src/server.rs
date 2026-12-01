@@ -259,6 +259,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/search", get(api_search))
         .route("/api/version", get(api_version))
         .route("/api/info", get(api_info))
+        .route("/api/marks", get(api_marks))
         .route("/api/denied", get(api_denied))
         .route("/api/allow", post(api_allow))
         .route("/files/{*path}", get(files))
@@ -456,6 +457,36 @@ async fn api_info(
             }
             Json(value).into_response()
         }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Per-line edit marks of a Markdown file in a git repository (PRD 7.4): `{ times, states }`. Only Markdown
+/// (the path rules of `/api/file`); `404` when the file is not tracked or git does not answer.
+async fn api_marks(
+    State(state): State<Arc<AppState>>,
+    method: Method,
+    uri: Uri,
+    query: Result<Query<HashMap<String, String>>, QueryRejection>,
+) -> Response {
+    let Ok(Query(params)) = query else {
+        log_denied("bad-query", &method, &uri.to_string());
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(input) = params.get("path") else {
+        log_denied("missing-param", &method, &uri.to_string());
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let resolved = match state.resolver.resolve(input, Endpoint::ApiFile) {
+        Ok(r) => r,
+        Err(d) => {
+            log_denied(d.reason(), &method, &uri.to_string());
+            return denied_status(&d).into_response();
+        }
+    };
+    let path = resolved.path;
+    match tokio::task::spawn_blocking(move || crate::marks::file_marks(&path)).await {
+        Ok(Some(marks)) => Json(marks).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
