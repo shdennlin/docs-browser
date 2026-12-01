@@ -1046,6 +1046,32 @@ checks['AC-112'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-113: text previews (JSON, YAML, CSV, JSONL) mark changed lines and CSV records; HTML has no marks (PRD 7.4).
+checks['AC-113'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=repo-demo/events.jsonl'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .tl.edit-u')"), 8000, 100);
+    const jsonl = await q(`(function () {
+      var rows = Array.prototype.slice.call(document.querySelectorAll('#preview .tl'));
+      return { count: rows.length, classes: rows.map(function (r) { return r.className; }), title: rows[1].title };
+    })()`);
+    await p.goto('/?file=repo-demo/sheet.csv'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .csv-table tr.edit-s')"), 8000, 100);
+    const csv = await q(`(function () {
+      var trs = Array.prototype.slice.call(document.querySelectorAll('#preview .csv-table tbody tr'));
+      return trs.map(function (t) { return t.className + '|' + (t.title || ''); });
+    })()`);
+    const html = await q("fetch('/api/marks?path=docs/flow.html').then(function (x) { return x.status })");
+    const ok = jsonl.count === 2 && jsonl.classes[0] === 'tl' && jsonl.classes[1] === 'tl edit-u'
+      && jsonl.title.indexOf('Uncommitted changes, not staged') === 0
+      && csv.length === 2 && csv[0].indexOf('edit-s') !== -1 && csv[1].indexOf('edit-') === -1
+      && html !== 200;
+    return [ok, JSON.stringify({ jsonl, csv, html })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-111: a JSONL file is listed with its JSONL badge and shown as plain text (one line per value), not
 // highlighted; like the other text previews it is refused on /files/* (PRD 7.4).
 checks['AC-111'] = async (cdp) => {

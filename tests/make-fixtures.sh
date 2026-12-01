@@ -256,6 +256,16 @@ if command -v git >/dev/null 2>&1; then
     printf 'ignored.md\ncache/\n' > .gitignore
     printf '# Ignored note\n' > ignored.md
     mkdir -p cache && printf '# Cached\n' > cache/note.md
+    # Text previews (PRD 7.4): a JSONL file with line 2 changed and not staged; a CSV whose record 'widget'
+    # is changed and staged, and a multi-line record that is unchanged.
+    printf '{"n":1}\n{"n":2}\n' > events.jsonl
+    printf 'name,qty\nwidget,3\n"multi\nline",4\n' > sheet.csv
+    git add events.jsonl sheet.csv
+    GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid \
+      GIT_AUTHOR_DATE='2024-01-02T03:04:05Z' GIT_COMMITTER_DATE='2024-01-02T03:04:05Z' \
+      git -c commit.gpgsign=false commit -q -m 'add the text previews'
+    printf '{"n":1}\n{"n":22}\n' > events.jsonl
+    printf 'name,qty\nwidget,30\n"multi\nline",4\n' > sheet.csv
     # Edit marks (PRD 7.4): one committed file, then 'two' changed and staged, 'three' changed and not staged.
     printf '# Marks\n\none\n\ntwo\n\nthree\n' > marks.md
     git add marks.md
@@ -265,6 +275,7 @@ if command -v git >/dev/null 2>&1; then
     printf '# Marks\n\none\n\nTWO\n\nthree\n' > marks.md
     git add marks.md
     printf '# Marks\n\none\n\nTWO\n\nTHREE\n' > marks.md
+    git add sheet.csv
   )
 fi
 

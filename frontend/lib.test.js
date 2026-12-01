@@ -265,3 +265,14 @@ test('ut_40 edit marks: a block takes the most urgent state of its lines and the
   assert.equal(L.editMarkText({ state: 'u', time: null }, now), 'Uncommitted changes, not staged');
   assert.equal(L.editMarkText({ state: 's', time: 1000000 }, now), 'Uncommitted changes, staged · 57 minutes ago');
 });
+
+test('ut_42 CSV record start lines and line splitting (a quoted line break spans lines)', () => {
+  const r = L.parseCsvRecords('a,b\n"x\ny",2\n3,4\n');
+  assert.equal(r.rows.length, 3);
+  assert.deepEqual(r.starts, [1, 2, 4]);
+  assert.deepEqual(L.parseCsvRecords('\uFEFFq\r\nw\r\n').starts, [1, 2]);
+  assert.deepEqual(L.splitLines('a\r\nb\n'), ['a', 'b']);
+  assert.deepEqual(L.splitLines('a\n\nb'), ['a', '', 'b']);
+  assert.deepEqual(L.splitLines(''), []);
+});
+

@@ -382,28 +382,43 @@
   // ---------------------------------------------------------------- CSV table (PRD 7.4)
   // RFC 4180 style: "" inside quotes is one quote, a quoted field may hold commas and line breaks, and CR LF,
   // LF or CR ends a row. A byte order mark is dropped. A final line break does not add an empty row.
-  function parseCsv(text) {
+  // The rows of a CSV text, and for each row the line it starts on (1-based). A quoted field may hold line
+  // breaks, so a row can span several lines. Lines are counted by LF; a CRLF counts once.
+  function parseCsvRecords(text) {
     var s = String(text);
     if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
-    var rows = [], row = [], field = '', quoted = false, i = 0, n = s.length;
+    var rows = [], starts = [], row = [], field = '', quoted = false, i = 0, n = s.length;
+    var line = 1, start = 1;
     while (i < n) {
       var c = s[i];
       if (quoted) {
-        if (c !== '"') { field += c; i++; continue; }
+        if (c !== '"') { if (c === '\n') line++; field += c; i++; continue; }
         if (s[i + 1] === '"') { field += '"'; i += 2; continue; }
         quoted = false; i++; continue;
       }
       if (c === '"' && field === '') { quoted = true; i++; continue; }
       if (c === ',') { row.push(field); field = ''; i++; continue; }
       if (c === '\r' || c === '\n') {
-        row.push(field); rows.push(row); row = []; field = '';
-        i += (c === '\r' && s[i + 1] === '\n') ? 2 : 1;
+        row.push(field); rows.push(row); starts.push(start); row = []; field = '';
+        var width = (c === '\r' && s[i + 1] === '\n') ? 2 : 1;
+        if (c === '\n' || width === 2) line++;
+        start = line;
+        i += width;
         continue;
       }
       field += c; i++;
     }
-    if (field !== '' || row.length) { row.push(field); rows.push(row); }
-    return rows;
+    if (field !== '' || row.length) { row.push(field); rows.push(row); starts.push(start); }
+    return { rows: rows, starts: starts };
+  }
+  function parseCsv(text) { return parseCsvRecords(text).rows; }
+  // The lines of a text: LF or CRLF separated, a final line break adds no empty line.
+  function splitLines(text) {
+    var s = String(text);
+    if (s === '') return [];
+    var parts = s.split('\n');
+    if (s.charAt(s.length - 1) === '\n') parts.pop();
+    return parts.map(function (p) { return p.replace(/\r$/, ''); });
   }
   // Column names as in a spreadsheet: 0 -> A, 25 -> Z, 26 -> AA, 27 -> AB.
   function columnLetters(index) {
@@ -433,7 +448,7 @@
   return {
     SIDEBAR_DEFAULT: SIDEBAR_DEFAULT, SIDEBAR_MIN: SIDEBAR_MIN,
     fileName: fileName, parentFolder: parentFolder,
-    parseCsv: parseCsv, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass,
+    parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass,
     isCsv: isCsv,
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,

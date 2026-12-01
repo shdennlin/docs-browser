@@ -339,3 +339,13 @@ body.fullwidth #preview { max-width: none; }
 
 #shortcuts-open { flex: none; width: 30px; height: 28px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); cursor: pointer; font: 600 14px/1 inherit; }
 #shortcuts-open:hover { background: var(--hover); }
+
+/* edit marks on text previews (PRD 7.4): a bar at the left of each changed line; CSV rows get a bar on their number */
+.text-preview .tl { position: relative; display: flex; }
+.text-preview .tn { flex: none; min-width: 3.5em; padding: 0 10px 0 8px; text-align: right; color: var(--muted); user-select: none; }
+.text-preview .tc { white-space: pre; }
+.text-preview .tl.edit-u::before, .text-preview .tl.edit-s::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
+.text-preview .tl.edit-u::before { background: #2ea043; }
+.text-preview .tl.edit-s::before { background: #388bfd; }
+#preview .csv-table tr.edit-u > .csv-rownum { box-shadow: inset 3px 0 #2ea043; }
+#preview .csv-table tr.edit-s > .csv-rownum { box-shadow: inset 3px 0 #388bfd; }
