@@ -706,25 +706,30 @@
     await waitForImages(els.preview, 3000);
     if (token !== state.token) return;
     scrollToHash(hash);
-    applyEditMarks(path, token); // not awaited: the marks come after the page
+    applyEditMarks(path, token, Array.prototype.map.call(els.preview.querySelectorAll('[data-lines]'), function (el) {
+      var r = el.dataset.lines.split('-');
+      return { el: el, start: Number(r[0]), end: Number(r[1]) };
+    })); // not awaited: the marks come after the page
   }
 
   // Edit marks (PRD 7.4): a bar on each changed block (green: not staged, blue: staged) and, on hover, the
   // state and the newest committed time. A file outside git has no marks (404) and shows none.
-  async function applyEditMarks(path, token) {
-    var res;
-    try { res = await fetch('/api/marks?path=' + encodeURIComponent(path)); } catch (e) { return; }
-    if (!res.ok || token !== state.token) return;
-    var marks = await res.json();
-    if (token !== state.token) return;
+  // `items` is [{ el, start, end }]: the element and its 1-based line range. Markdown passes its blocks; text
+  // previews pass their rows; CSV passes its records. A file outside git has no marks and nothing changes.
+  async function applyEditMarks(path, token, items) {
+    var marks = null;
+    try {
+      var res = await fetch('/api/marks?path=' + encodeURIComponent(path));
+      if (res.ok) marks = await res.json();
+    } catch (e) { marks = null; }
+    if (!marks || token !== state.token) return;
     var now = Date.now();
-    els.preview.querySelectorAll('[data-lines]').forEach(function (el) {
-      var r = el.dataset.lines.split('-');
-      var mark = L.blockMark(marks, Number(r[0]), Number(r[1]));
-      if (mark.state === 'u') el.classList.add('edit-u');
-      else if (mark.state === 's') el.classList.add('edit-s');
+    items.forEach(function (it) {
+      var mark = L.blockMark(marks, it.start, it.end);
+      if (mark.state === 'u') it.el.classList.add('edit-u');
+      else if (mark.state === 's') it.el.classList.add('edit-s');
       var text = L.editMarkText(mark, now);
-      if (text) el.title = text;
+      if (text) it.el.title = text;
     });
   }
 
@@ -762,17 +767,38 @@
     if (!res.ok) throw new Error('request failed: ' + res.status);
     var text = await res.text();
     if (token !== state.token) return;
-    if (L.isCsv(path)) return renderCsv(text);
+    if (L.isCsv(path)) return renderCsv(text, path, token);
+    // One row per line, so an edit mark can sit on its line. Each line is highlighted on its own (JSON, YAML).
     var pre = document.createElement('pre');
     pre.className = 'text-preview';
     var code = document.createElement('code');
     var lang = L.textLanguage(path);
-    if (lang) code.className = 'language-' + lang;
-    code.textContent = text;
+    var hl = !!(lang && window.hljs && window.hljs.getLanguage && window.hljs.getLanguage(lang));
+    if (lang) code.className = 'language-' + lang + (hl ? ' hljs' : '');
+    var lines = L.splitLines(text);
+    lines.forEach(function (line, i) {
+      var row = document.createElement('div');
+      row.className = 'tl';
+      var num = document.createElement('span');
+      num.className = 'tn';
+      num.textContent = String(i + 1);
+      var body = document.createElement('span');
+      body.className = 'tc';
+      if (hl) {
+        try { body.innerHTML = window.hljs.highlight(line, { language: lang, ignoreIllegals: true }).value; } catch (e) { body.textContent = line; }
+      } else {
+        body.textContent = line;
+      }
+      if (!line) body.textContent = ' ';
+      row.appendChild(num);
+      row.appendChild(body);
+      code.appendChild(row);
+    });
     pre.appendChild(code);
     clear(els.preview);
     els.preview.appendChild(pre);
-    if (lang && window.hljs && window.hljs.getLanguage && window.hljs.getLanguage(lang)) window.hljs.highlightElement(code);
+    var rows = Array.prototype.slice.call(code.querySelectorAll('.tl'));
+    applyEditMarks(path, token, rows.map(function (row, i) { return { el: row, start: i + 1, end: i + 1 }; }));
   }
 
   // CSV files are a read-only table, like a spreadsheet (PRD 7.4). Every cell is written with textContent, so
@@ -785,8 +811,9 @@
     cell.textContent = text;
     return cell;
   }
-  function renderCsv(text) {
-    var rows = L.parseCsv(text);
+  function renderCsv(text, path, token) {
+    var parsed = L.parseCsvRecords(text);
+    var rows = parsed.rows;
     var view = document.createElement('div');
     view.className = 'csv-view';
     // A table uses the whole right panel, width and height, like an HTML page (the `wide` class).
@@ -809,8 +836,10 @@
     thead.appendChild(letters);
     var head = null;
     var body = document.createElement('tbody');
+    var recordRows = [];
     rows.slice(0, CSV_MAX_ROWS).forEach(function (r, index) {
       var tr = document.createElement('tr');
+      recordRows.push(tr);
       var isHead = index === 0;
       if (isHead) tr.className = 'csv-head';
       tr.appendChild(csvCell('th', String(index + 1), 'csv-rownum'));
@@ -826,6 +855,12 @@
     });
     table.appendChild(thead);
     table.appendChild(body);
+    // Each record's lines: from its first line to the line before the next record (PRD 7.4).
+    var total = L.splitLines(text).length;
+    applyEditMarks(path, token, recordRows.map(function (tr, i) {
+      var end = i + 1 < parsed.starts.length ? parsed.starts[i + 1] - 1 : total;
+      return { el: tr, start: parsed.starts[i], end: end };
+    }));
     var wrap = document.createElement('div');
     wrap.className = 'csv-wrap';
     wrap.appendChild(table);

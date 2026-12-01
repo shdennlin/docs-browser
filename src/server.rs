@@ -461,8 +461,9 @@ async fn api_info(
     }
 }
 
-/// Per-line edit marks of a Markdown file in a git repository (PRD 7.4): `{ times, states }`. Only Markdown
-/// (the path rules of `/api/file`); `404` when the file is not tracked or git does not answer.
+/// Per-line edit marks of a text file in a git repository (PRD 7.4): `{ times, states }`. The text previews
+/// (Markdown, JSON, YAML, CSV, JSONL; the path rules of `/api/file`); HTML is not included. `404` when the
+/// file is not committed or git does not answer.
 async fn api_marks(
     State(state): State<Arc<AppState>>,
     method: Method,
@@ -477,7 +478,7 @@ async fn api_marks(
         log_denied("missing-param", &method, &uri.to_string());
         return StatusCode::NOT_FOUND.into_response();
     };
-    let resolved = match state.resolver.resolve(input, Endpoint::ApiFile) {
+    let resolved = match state.resolver.resolve(input, Endpoint::ApiText) {
         Ok(r) => r,
         Err(d) => {
             log_denied(d.reason(), &method, &uri.to_string());
