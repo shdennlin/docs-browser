@@ -73,6 +73,8 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "N
 #tree a.selected { background: var(--sel-bg); color: var(--sel-fg); }
 /* Favorites: a star per file row and folder summary, shown on hover or when starred; the list above the tree */
 #tree li.file-row { display: flex; align-items: center; gap: 2px; }
+/* a file or folder that git ignores is gray, as in VS Code (PRD 7.3) */
+#tree a.git-ignored, #tree .folder-name.git-ignored { color: var(--muted); }
 #tree li.file-row > a { flex: 1 0 auto; } /* never narrower than its name, as before the star: nowrap names scroll */
 .fav-btn { flex: none; width: 1.4em; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; }
 .fav-btn.on { color: var(--link); }

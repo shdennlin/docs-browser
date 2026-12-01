@@ -5,6 +5,7 @@
 //! fails, the git part is simply left out. Commands run with a timeout, without a terminal prompt and
 //! without optional locks, and never include an author e-mail.
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -52,6 +53,11 @@ fn millis(t: SystemTime) -> Option<i64> {
 
 /// Runs `git` in `dir` and returns its trimmed stdout when it exits successfully within the timeout.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    git_raw(dir, args, 64 * 1024).map(|out| out.trim().to_string())
+}
+
+/// Like `git`, but the stdout is returned as it is (NUL-separated lists keep their first and last names).
+fn git_raw(dir: &Path, args: &[&str], limit: u64) -> Option<String> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -81,8 +87,29 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         return None;
     }
     let mut out = String::new();
-    child.stdout.take()?.take(64 * 1024).read_to_string(&mut out).ok()?;
-    Some(out.trim().to_string())
+    child.stdout.take()?.take(limit).read_to_string(&mut out).ok()?;
+    Some(out)
+}
+
+/// The paths git ignores under `root` (PRD 7.3), relative to `root` and `/` separated: a folder that is
+/// ignored as a whole is listed once (without its trailing `/`), and so are ignored files. Tracked files
+/// are never listed. Empty when `root` is not inside a repository or git does not answer in time.
+///
+/// This runs `git ls-files`, which reads the ignore rules but runs no configured command (no clean
+/// filter, no textconv), so a folder from an untrusted clone cannot run code through it.
+pub fn ignored_paths(root: &Path) -> HashSet<String> {
+    // A large ignored tree (build output, a virtualenv) is listed folder by folder, so 4 MiB is plenty.
+    let Some(out) = git_raw(
+        root,
+        &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
+        4 * 1024 * 1024,
+    ) else {
+        return HashSet::new();
+    };
+    out.split('\0')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .collect()
 }
 
 /// Whether the file differs from `HEAD` (an untracked file that is not ignored also counts).

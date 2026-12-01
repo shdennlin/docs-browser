@@ -374,7 +374,7 @@
         });
         var summary = document.createElement('summary');
         var nameSpan = document.createElement('span');
-        nameSpan.className = 'folder-name';
+        nameSpan.className = 'folder-name' + (e.ignored ? ' git-ignored' : '');
         nameSpan.textContent = e.name;
         nameSpan.title = dirPath;
         summary.appendChild(nameSpan);
@@ -409,6 +409,7 @@
         a.title = e.path;
         a.appendChild(makeBadge(e.name));
         a.appendChild(document.createTextNode(e.name));
+        if (e.ignored) a.className = 'git-ignored'; // git ignores this file: gray, as in VS Code
         li.className = 'file-row';
         li.appendChild(a);
         var fileActions = document.createElement('span');

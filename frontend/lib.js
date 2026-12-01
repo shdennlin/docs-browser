@@ -17,7 +17,7 @@
   var PREVIEW_IMAGES = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif'];
   var PDF = ['pdf'];
   // Text previews: shown as plain text from /api/file, highlighted for JSON and YAML, not for CSV (PRD 7.4).
-  var PREVIEW_TEXT = ['json', 'yaml', 'yml', 'csv'];
+  var PREVIEW_TEXT = ['json', 'yaml', 'yml', 'csv', 'jsonl'];
 
   // Lower-cased extension of the last path segment; a dot file such as ".env" has none (as in Rust).
   function ext(path) {
@@ -34,9 +34,10 @@
   function isPdf(path) { return inList(PDF, ext(path)); }
   function isPreviewText(path) { return inList(PREVIEW_TEXT, ext(path)); }
   function isCsv(path) { return ext(path) === 'csv'; }
-  // The highlighting language of a text preview (highlight.js name), or null for no highlighting (CSV).
+  // The highlighting language of a text preview (highlight.js name), or null for no highlighting (CSV, JSONL:
+  // one JSON value per line, which a JSON highlighter would flag as errors).
   function textLanguage(path) {
-    if (ext(path) === 'csv') return null;
+    if (ext(path) === 'csv' || ext(path) === 'jsonl') return null;
     return ext(path) === 'json' ? 'json' : 'yaml';
   }
   // The small label before a tree entry: its CSS class and its text (PRD 7.3).
@@ -48,6 +49,8 @@
     if (isPdf(path)) return { cls: 'pdf', label: 'PDF', src: '/icons/pdf.svg' };
     if (ext(path) === 'json') return { cls: 'json', label: 'JSON', src: '/icons/json.svg' };
     if (ext(path) === 'csv') return { cls: 'csv', label: 'CSV', src: '/icons/csv.svg' };
+    // JSONL reuses the JSON icon (Material Icon Theme, MIT); the label says JSONL.
+    if (ext(path) === 'jsonl') return { cls: 'jsonl', label: 'JSONL', src: '/icons/json.svg' };
     if (isPreviewText(path)) return { cls: 'yaml', label: 'YAML', src: '/icons/yaml.svg' };
     return { cls: 'md', label: 'Markdown', src: '/icons/markdown.svg' };
   }
