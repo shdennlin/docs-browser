@@ -22,20 +22,39 @@ pub struct Marks {
     pub states: String,
 }
 
-/// The marks of `path`, a file inside a git repository. `None` when the file is not tracked, git is missing,
+/// The marks of `path`, a file inside a git repository. `None` when the file is not committed, git is missing,
 /// or git does not answer in time.
+///
+/// Only HEAD is blamed. A blame of the working file would run the repository's clean filter, which a folder
+/// from an untrusted clone can configure to run any command. Blobs are read with `git cat-file -p`, which runs
+/// no filter, and the differences (HEAD against the working file, the index against the working file) are
+/// computed here.
 pub fn file_marks(path: &Path) -> Option<Marks> {
     let dir = path.parent()?;
     let name = path.file_name()?.to_str()?;
     let worktree = String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned();
 
-    // Blame of the working file: the commit of each line, all zeros for a line not in HEAD yet.
-    let blame = git_raw(dir, &["blame", "--porcelain", "--no-textconv", "--", name], BLAME_LIMIT)?;
-    let (line_commit, commit_time) = parse_blame(&blame);
-
-    // The index copy of the file: a line that differs from it is not staged.
+    let head = git_raw(dir, &["cat-file", "-p", &format!("HEAD:./{name}")], BLAME_LIMIT)?;
+    let blame = git_raw(dir, &["blame", "--porcelain", "--no-textconv", "HEAD", "--", name], BLAME_LIMIT)?;
+    let (head_commit, commit_time) = parse_blame(&blame);
     let index = git_raw(dir, &["cat-file", "-p", &format!(":./{name}")], BLAME_LIMIT)?;
-    let mut unstaged = vec![false; line_commit.len()];
+
+    let lines = worktree.split_inclusive('\n').count();
+
+    // A working-file line that HEAD also has (unchanged since that commit) takes the commit of its HEAD line.
+    let mut head_line: Vec<Option<usize>> = vec![None; lines];
+    for op in TextDiff::from_lines(&head, &worktree).ops() {
+        if op.tag() == DiffTag::Equal {
+            for (j, k) in op.old_range().zip(op.new_range()) {
+                if let Some(slot) = head_line.get_mut(k) {
+                    *slot = Some(j);
+                }
+            }
+        }
+    }
+
+    // A working-file line that differs from the index is not staged.
+    let mut unstaged = vec![false; lines];
     for op in TextDiff::from_lines(&index, &worktree).ops() {
         if matches!(op.tag(), DiffTag::Insert | DiffTag::Replace) {
             for k in op.new_range() {
@@ -46,11 +65,12 @@ pub fn file_marks(path: &Path) -> Option<Marks> {
         }
     }
 
-    let mut times = Vec::with_capacity(line_commit.len());
-    let mut states = String::with_capacity(line_commit.len());
-    for (k, commit) in line_commit.iter().enumerate() {
+    let mut times = Vec::with_capacity(lines);
+    let mut states = String::with_capacity(lines);
+    for k in 0..lines {
+        let commit = head_line[k].and_then(|j| head_commit.get(j).cloned().flatten());
         let uncommitted = commit.as_deref().map_or(true, is_zero_hash);
-        let state = if unstaged.get(k).copied().unwrap_or(false) {
+        let state = if unstaged[k] {
             'u'
         } else if uncommitted {
             's'
@@ -152,5 +172,37 @@ mod tests {
         assert!(marks.times[0].is_some() && marks.times[1].is_none() && marks.times[2].is_none());
         let new = dir.write("new.md", "# new\n");
         assert_eq!(file_marks(&new), None, "an untracked file has no marks");
+    }
+
+    /// UT-41: a malicious clean filter configured in the repository is never run by the marks: they come from
+    /// HEAD and the index, so no working-file filter runs.
+    #[test]
+    fn ut_41_a_repository_clean_filter_is_never_run() {
+        use crate::testutil::TestDir;
+        let dir = TestDir::new("ut41");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir.path)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .status()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).success());
+        let file = dir.write("a.md", "one\ntwo\n");
+        assert!(git(&["add", "a.md"]).success());
+        assert!(git(&["commit", "-q", "-m", "first"]).success());
+        std::fs::write(&file, "one\nTWO\n").unwrap();
+        assert!(git(&["add", "a.md"]).success());
+        // The filter is configured only now, so it can run only if the marks read the working file through it.
+        let marker = dir.path.join("PWNED");
+        let cmd = format!("touch '{}'; cat", marker.display());
+        std::fs::write(dir.path.join(".gitattributes"), "a.md filter=evil\n").unwrap();
+        assert!(git(&["config", "filter.evil.clean", &cmd]).success());
+        std::fs::write(&file, "one\nTWO\nthree\n").unwrap();
+        let marks = file_marks(&file).expect("the committed file has marks");
+        assert_eq!(marks.states, "csu");
+        assert!(!marker.exists(), "the clean filter ran");
     }
 }
