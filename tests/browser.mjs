@@ -1087,24 +1087,23 @@ checks['AC-113'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
-// ---- AC-114: a long text preview is drawn in chunks (PRD 7.4): the first 400 lines at once, the rest as the reader
-// scrolls to the end; no line is lost.
+// ---- AC-114: a long text preview is a virtual window (PRD 7.5): only the rows near the reader are in the page, and
+// the scroll height covers the whole file, so the scroll bar and the row numbers are right from the start.
 checks['AC-114'] = async (cdp) => {
   const p = await openPage(cdp, null);
   try {
     const q = (e) => p.ev(e);
     await p.goto('/?file=docs/long.jsonl'); await p.ready();
     await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 0"), 8000, 50);
-    const first = await q("document.querySelectorAll('#preview .tl').length");
-    await q("document.querySelector('#preview .text-more').scrollIntoView(); true");
-    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 400"), 8000, 50);
-    const second = await q("document.querySelectorAll('#preview .tl').length");
-    await q("document.querySelector('#preview .text-more') && document.querySelector('#preview .text-more').scrollIntoView(); true");
-    await waitFor(() => p.ev("!document.querySelector('#preview .text-more')"), 8000, 50);
-    const all = await q("document.querySelectorAll('#preview .tl').length");
-    const last = await q("document.querySelector('#preview .tl:last-child .tn').textContent");
-    const ok = first === 400 && second > 400 && second < 1000 && all === 1000 && last === '1000';
-    return [ok, JSON.stringify({ first, second, all, last })];
+    const r = await q(`(function () {
+      var m = document.getElementById('main');
+      var rows = document.querySelectorAll('#preview .tl');
+      var rowH = rows[0].getBoundingClientRect().height;
+      return { rows: rows.length, first: rows[0].querySelector('.tn').textContent, rowH: rowH,
+               fullHeight: Math.round(m.scrollHeight), expected: Math.round(1000 * rowH) };
+    })()`);
+    const ok = r.rows > 0 && r.rows < 200 && r.first === '1' && r.fullHeight >= r.expected && r.fullHeight <= r.expected + 800;
+    return [ok, JSON.stringify(r)];
   } finally { await p.close(); }
 };
 
@@ -1195,23 +1194,45 @@ checks['AC-117'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
-// ---- AC-118: on a chunked text preview, G reaches the end of the file in one press (the rest of the chunks load
-// as it scrolls), and g goes back to the top (PRD 7.5).
+// ---- AC-118: G goes to the end of a text preview in one press and the last row is shown; g goes back to the top
+// (PRD 7.5). The window follows the scroll position, so the DOM stays small at both ends.
 checks['AC-118'] = async (cdp) => {
   const p = await openPage(cdp, null);
   try {
     const q = (e) => p.ev(e);
     await p.goto('/?file=docs/long.jsonl'); await p.ready();
-    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length === 400"), 8000, 50);
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 0"), 8000, 50);
     await p.key('G', 'KeyG', 71);
-    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length === 1000"), 8000, 50);
-    await sleep(100);
-    const end = await q("(function () { var m = document.getElementById('main'); return { atEnd: m.scrollTop + m.clientHeight >= m.scrollHeight - 2, rows: document.querySelectorAll('#preview .tl').length, last: document.querySelector('#preview .tl:last-child .tn').textContent }; })()");
+    await waitFor(() => p.ev("(function () { var m = document.getElementById('main'); return m.scrollTop + m.clientHeight >= m.scrollHeight - 2 && [...document.querySelectorAll('#preview .tl .tn')].some(function (n) { return n.textContent === '1000'; }); })()"), 8000, 50);
+    const end = await q(`(function () {
+      var m = document.getElementById('main');
+      return { atEnd: m.scrollTop + m.clientHeight >= m.scrollHeight - 2, rows: document.querySelectorAll('#preview .tl').length,
+               last: document.querySelector('#preview .tl:last-child .tn').textContent };
+    })()`);
     await p.key('g', 'KeyG', 71);
-    await sleep(150);
+    await waitFor(() => p.ev("document.querySelector('#preview .tl .tn').textContent === '1'"), 8000, 50);
     const top = await q("document.getElementById('main').scrollTop");
-    const ok = end.atEnd === true && end.rows === 1000 && end.last === '1000' && top === 0;
+    const ok = end.atEnd === true && end.last === '1000' && end.rows < 200 && top === 0;
     return [ok, JSON.stringify({ end, top })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-119: the window follows the scroll position (PRD 7.5): in the middle of a long preview the rows shown are the
+// rows at that place, and the page still holds only a window of them.
+checks['AC-119'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/long.jsonl'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 0"), 8000, 50);
+    await q("(function () { var m = document.getElementById('main'); m.scrollTop = Math.round(m.scrollHeight / 2); return true; })()");
+    await waitFor(() => p.ev("[...document.querySelectorAll('#preview .tl .tn')].some(function (n) { return n.textContent === '500'; })"), 8000, 50);
+    const r = await q(`(function () {
+      var nums = [...document.querySelectorAll('#preview .tl .tn')].map(function (n) { return Number(n.textContent); });
+      return { rows: nums.length, first: nums[0], last: nums[nums.length - 1], has500: nums.indexOf(500) !== -1, has1: nums.indexOf(1) !== -1 };
+    })()`);
+    const ok = r.rows < 200 && r.has500 && !r.has1 && r.first < 500 && r.last > 500;
+    return [ok, JSON.stringify(r)];
   } finally { await p.close(); }
 };
 

@@ -934,103 +934,115 @@
     return row;
   }
 
-  // The text rows of a text preview (one row per line, chunked; PRD 7.4).
+  // The text rows of a text preview (PRD 7.4, 7.5). The file's lines are kept as text; only the rows near the
+  // reader's position are in the page, so memory and the time per scroll stay flat for any file size. Rows are one
+  // line high (white-space: pre), so the full height is the line count times one row height and the scroll bar
+  // is right for the whole file from the start.
+  var TEXT_OVERSCAN = 40; // rows kept above and below the visible ones
+  var textWindow = null;  // { scroller, onScroll } while a text preview is shown
+  function stopTextChunks() {
+    if (textWindow) {
+      textWindow.scroller.removeEventListener('scroll', textWindow.onScroll);
+      window.removeEventListener('resize', textWindow.onScroll);
+    }
+    textWindow = null;
+  }
   function renderTextRows(text, path, token, host) {
-    // One row per line, so an edit mark can sit on its line. Each line is highlighted on its own (JSON, YAML).
-    // The rows come in chunks as the reader scrolls (PRD 7.4): a 4 MB file with 190k lines is too many nodes at once.
     stopTextChunks();
+    var main = $('#main');
+    var lines = L.splitLines(text);
+    var lang = L.textLanguage(path);
+    var hl = !!(lang && window.hljs && window.hljs.getLanguage && window.hljs.getLanguage(lang));
     var pre = document.createElement('pre');
     pre.className = 'text-preview';
     var code = document.createElement('code');
-    var lang = L.textLanguage(path);
-    var hl = !!(lang && window.hljs && window.hljs.getLanguage && window.hljs.getLanguage(lang));
     if (lang) code.className = 'language-' + lang + (hl ? ' hljs' : '');
-    var lines = L.splitLines(text);
-    var sentinel = document.createElement('div');
-    sentinel.className = 'text-more';
+    var topSpace = document.createElement('div');
+    var box = document.createElement('div');
+    var bottomSpace = document.createElement('div');
+    code.appendChild(topSpace);
+    code.appendChild(box);
+    code.appendChild(bottomSpace);
     pre.appendChild(code);
-    pre.appendChild(sentinel);
     clear(host || els.preview);
     (host || els.preview).appendChild(pre);
-    var marksReady = fetchMarks(path, token);
-    var next = 0;
-    function appendChunk() {
-      var end = Math.min(next + TEXT_CHUNK, lines.length);
-      var rows = [];
-      for (var i = next; i < end; i++) {
-        var line = lines[i];
-        var row = document.createElement('div');
-        row.className = 'tl';
-        var num = document.createElement('span');
-        num.className = 'tn';
-        num.textContent = String(i + 1);
-        var body = document.createElement('span');
-        body.className = 'tc';
-        if (hl) {
-          try {
-            body.innerHTML = window.hljs.highlight(line, { language: lang, ignoreIllegals: true }).value;
-            // JSON keys get a rainbow colour by name (PRD 7.4)
-            body.querySelectorAll('.hljs-attr').forEach(function (k) { k.classList.add(L.keyColorClass(k.textContent)); });
-          } catch (e) { body.textContent = line; }
-        } else {
-          body.textContent = line;
-        }
-        if (!line) body.textContent = ' ';
-        row.appendChild(num);
-        row.appendChild(body);
-        code.appendChild(row);
-        rows.push({ el: row, start: i + 1, end: i + 1 });
-      }
-      next = end;
-      marksReady.then(function (marks) { if (marks && token === state.token) markItems(marks, rows); });
-      return next < lines.length;
-    }
-    appendChunk();
-    if (next >= lines.length) { sentinel.remove(); return; }
-    // When the sentinel after the last row is in view, the next chunk is added. Re-observing makes the browser
-    // report the sentinel again, so a tall window fills with several chunks at once.
-    textChunker = { observer: null, next: null };
-    // Adds the next chunk (used by the observer and by G); returns whether more rows remain.
-    textChunker.next = function () {
-      var more = appendChunk();
-      if (!more) { stopTextChunks(); sentinel.remove(); }
-      return more;
-    };
-    textChunker.observer = new IntersectionObserver(function (entries) {
-      if (token !== state.token || !textChunker) return stopTextChunks();
-      if (!entries[0].isIntersecting) return;
-      if (appendChunk()) {
-        textChunker.observer.unobserve(sentinel);
-        textChunker.observer.observe(sentinel);
+    if (!lines.length) return;
+
+    var marks = null;
+    // One line of the file as a row: its number, and its text (highlighted per line for JSON and YAML).
+    function makeRow(i) {
+      var line = lines[i];
+      var row = document.createElement('div');
+      row.className = 'tl';
+      var num = document.createElement('span');
+      num.className = 'tn';
+      num.textContent = String(i + 1);
+      var body = document.createElement('span');
+      body.className = 'tc';
+      if (hl) {
+        try {
+          body.innerHTML = window.hljs.highlight(line, { language: lang, ignoreIllegals: true }).value;
+          // JSON keys get a rainbow colour by name (PRD 7.4)
+          body.querySelectorAll('.hljs-attr').forEach(function (k) { k.classList.add(L.keyColorClass(k.textContent)); });
+        } catch (e) { body.textContent = line; }
       } else {
-        stopTextChunks();
-        sentinel.remove();
+        body.textContent = line;
       }
-    }, { root: null, rootMargin: '400px 0px' });
-    textChunker.observer.observe(sentinel);
+      if (!line) body.textContent = ' ';
+      row.appendChild(num);
+      row.appendChild(body);
+      if (marks) markItems(marks, [{ el: row, start: i + 1, end: i + 1 }]);
+      return row;
+    }
+    // One sample row sets the height of every row.
+    box.appendChild(makeRow(0));
+    var rowH = Math.max(1, box.firstChild.getBoundingClientRect().height);
+    clear(box);
+
+    var first = -1, last = -1;
+    // Builds the rows of the window the reader can see (plus the overscan) and sizes the spaces around them.
+    function update() {
+      if (token !== state.token || !pre.isConnected) return stopTextChunks();
+      var mr = main.getBoundingClientRect();
+      var codeTop = code.getBoundingClientRect().top - mr.top + main.scrollTop; // content y of the code block
+      var view = main.scrollTop - codeTop;                                     // the viewport top, in rows from the top
+      var a = Math.max(0, Math.floor(view / rowH) - TEXT_OVERSCAN);
+      var b = Math.min(lines.length, Math.ceil((view + main.clientHeight) / rowH) + TEXT_OVERSCAN);
+      if (b < a) b = a;
+      if (a === first && b === last) return;
+      first = a;
+      last = b;
+      clear(box);
+      for (var i = a; i < b; i++) box.appendChild(makeRow(i));
+      topSpace.style.height = a * rowH + 'px';
+      bottomSpace.style.height = (lines.length - b) * rowH + 'px';
+    }
+    var pending = false;
+    function onScroll() {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(function () { pending = false; update(); });
+    }
+    textWindow = { scroller: main, onScroll: onScroll, update: update };
+    main.addEventListener('scroll', onScroll);
+    window.addEventListener('resize', onScroll);
+    update();
+    // The marks arrive after the first rows: the window is built again with them.
+    fetchMarks(path, token).then(function (m) {
+      if (!m || !textWindow || textWindow.onScroll !== onScroll) return;
+      marks = m;
+      first = last = -1;
+      update();
+    });
   }
 
-  // The chunked text preview: stopped when another file is shown.
-  var TEXT_CHUNK = 400;
-  var textChunker = null;
-  function stopTextChunks() {
-    if (textChunker) textChunker.observer.disconnect();
-    textChunker = null;
-  }
-  // G on a chunked preview: load the remaining chunks a frame at a time and keep scrolling to the bottom, so
-  // the end is reached in one press (PRD 7.5). Stops if another file is shown meanwhile.
+  // G goes to the end of the file: the window follows the scroll position (PRD 7.5).
   function scrollToEnd() {
     var main = $('#main');
-    var mine = textChunker;
-    if (!mine) { main.scrollTop = main.scrollHeight; return; }
-    (function step() {
-      if (textChunker !== mine) return;
-      var more = mine.next();
-      main.scrollTop = main.scrollHeight;
-      if (more) { requestAnimationFrame(step); return; }
-      // the last chunk changes the height after this layout: scroll once more when the frame is laid out
-      requestAnimationFrame(function () { main.scrollTop = main.scrollHeight; });
-    })();
+    main.scrollTop = main.scrollHeight;
+    // The window follows on the next frame; building it now and scrolling again lands on the real end at once.
+    if (textWindow && textWindow.update) textWindow.update();
+    main.scrollTop = main.scrollHeight;
   }
 
   // CSV files are a read-only table, like a spreadsheet (PRD 7.4). Every cell is written with textContent, so
