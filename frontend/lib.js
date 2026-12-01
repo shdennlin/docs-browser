@@ -59,26 +59,29 @@
   // The marks of a file from /api/marks: `times` (seconds, or null when not committed) and `states` (one
   // character per line: 'c' committed, 's' changed and staged, 'u' changed and not staged).
   // A block covers the 1-based lines start..end. Its state is 'u' if any line is 'u', else 's' if any is 's'.
-  // Its time is the newest committed time among its lines.
+  // Its time and author are those of its newest committed line.
   function blockMark(marks, start, end) {
-    var state = null, time = null;
+    var state = null, time = null, author = null;
     for (var n = start; n <= end; n++) {
       var i = n - 1;
       var s = marks.states.charAt(i);
       if (s === 'u') state = 'u';
       else if (s === 's' && state !== 'u') state = 's';
       var t = marks.times[i];
-      if (typeof t === 'number' && (time === null || t * 1000 > time)) time = t * 1000;
+      if (typeof t === 'number' && (time === null || t * 1000 > time)) {
+        time = t * 1000;
+        author = (marks.authors && marks.authors[i]) || null;
+      }
     }
-    return { state: state, time: time };
+    return { state: state, time: time, author: author };
   }
   // The hover text: "Uncommitted changes, staged" or "not staged" for a changed block, then the newest committed
-  // time as "N minutes ago". Empty when there is nothing to say.
+  // line's author and time, as "Ann, 57 minutes ago". Empty when there is nothing to say.
   function editMarkText(mark, now) {
     var parts = [];
     if (mark.state === 'u') parts.push('Uncommitted changes, not staged');
     else if (mark.state === 's') parts.push('Uncommitted changes, staged');
-    if (mark.time !== null) parts.push(formatAgo(mark.time, now));
+    if (mark.time !== null) parts.push((mark.author ? mark.author + ', ' : '') + formatAgo(mark.time, now));
     return parts.join(' · ');
   }
 

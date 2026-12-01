@@ -1052,7 +1052,7 @@ checks['AC-112'] = async (cdp) => {
       return { shown: !p.hidden, text: p.textContent, native: two.hasAttribute('title'), left: b.left, top: b.top, inside: b.left >= 600 && b.top >= 300 && b.right <= innerWidth && b.bottom <= innerHeight };
     })()`);
     const untracked = await q("fetch('/api/marks?path=repo-demo/b.md').then(function (x) { return x.status })");
-    const ok = r.oneClass === '' && /ago$/.test(r.oneTitle)
+    const ok = r.oneClass === '' && /^T, \d+ years? ago$/.test(r.oneTitle)
       && r.twoClass === 'edit-s' && r.twoTitle.indexOf('Uncommitted changes, staged') === 0
       && r.threeClass === 'edit-u' && r.threeTitle.indexOf('Uncommitted changes, not staged') === 0
       && pop.shown === true && pop.text.indexOf('Uncommitted changes, staged') === 0 && pop.native === false && pop.inside === true
