@@ -729,9 +729,40 @@
       if (mark.state === 'u') it.el.classList.add('edit-u');
       else if (mark.state === 's') it.el.classList.add('edit-s');
       var text = L.editMarkText(mark, now);
-      if (text) it.el.title = text;
+      if (text) it.el.dataset.editText = text;
     });
   }
+
+  // The edit-mark popover (PRD 7.4): a box that appears on hover, with no native tooltip delay.
+  var EDIT_POPOVER_DELAY_MS = 0; // the time before it appears
+  var editPop = document.createElement('div');
+  editPop.id = 'edit-popover';
+  editPop.setAttribute('role', 'tooltip');
+  editPop.hidden = true;
+  document.body.appendChild(editPop);
+  var editPopTimer = 0;
+  function showEditPop(el) {
+    clearTimeout(editPopTimer);
+    editPopTimer = setTimeout(function () {
+      editPop.textContent = el.dataset.editText;
+      editPop.hidden = false;
+      var r = el.getBoundingClientRect();
+      var left = Math.min(r.left + 12, window.innerWidth - editPop.offsetWidth - 8);
+      var top = Math.min(r.top, window.innerHeight - editPop.offsetHeight - 8);
+      editPop.style.left = Math.max(8, left) + 'px';
+      editPop.style.top = Math.max(8, top) + 'px';
+    }, EDIT_POPOVER_DELAY_MS);
+  }
+  function hideEditPop() {
+    clearTimeout(editPopTimer);
+    editPop.hidden = true;
+  }
+  els.preview.addEventListener('mouseover', function (e) {
+    var el = e.target.closest ? e.target.closest('[data-edit-text]') : null;
+    if (el && els.preview.contains(el)) showEditPop(el); else hideEditPop();
+  });
+  els.preview.addEventListener('mouseleave', hideEditPop);
+  window.addEventListener('scroll', hideEditPop, true);
 
   // Images and PDF files are shown straight from `/files/*` (PRD 7.4). A PDF gets the same sandbox header
   // as every `/files/*` response, which Chromium still renders inside the frame (measured in a spike).
