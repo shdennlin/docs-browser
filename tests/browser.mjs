@@ -1236,6 +1236,53 @@ checks['AC-119'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-124: Cmd/Ctrl K opens quick open; fuzzy matches; Enter opens here, Shift Enter in a new tab (PRD 7.5).
+checks['AC-124'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/'); await p.ready();
+    await q("Object.keys(localStorage).filter(k => k.indexOf('docs-browser.tabs.') === 0).forEach(k => localStorage.removeItem(k)); true");
+    await p.goto('/?file=docs/outline.md'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#tabs .tab').length === 1"), 5000, 50);
+    const r = {};
+    const open = () => q("!document.getElementById('quick').hidden");
+    const first = () => q("(document.querySelector('#quick-list li[role=option]')||{}).title || ''");
+    const active = () => q("(document.querySelector('#quick-list li.active')||{}).title || ''");
+    const type = (text) => q(`(function(){var i=document.getElementById('quick-input'); i.value=${JSON.stringify(text)}; i.dispatchEvent(new Event('input')); return true;})()`);
+    const tabs = () => q("document.querySelectorAll('#tabs .tab').length");
+    const current = () => q("new URL(location.href).searchParams.get('file')");
+
+    await p.key('k', 'KeyK', 75, 4); await sleep(60);
+    r.opened = await open();
+    r.emptyHint = await q("document.querySelectorAll('#quick-list li[role=option]').length");
+    await type('code');
+    r.first = await first();
+    r.n = await q("document.querySelectorAll('#quick-list li[role=option]').length");
+    await p.key('ArrowDown', 'ArrowDown', 40); r.down = await active();
+    await p.key('ArrowUp', 'ArrowUp', 38); r.up = await active();
+    // Shift Enter: the match opens in a tab of its own
+    await p.key('Enter', 'Enter', 13, 8); await sleep(200);
+    r.shiftClosed = await q("document.getElementById('quick').hidden");
+    r.tabsAfterShift = await tabs();
+    r.fileAfterShift = await current();
+    // Enter: replaces the active tab with the match
+    await p.key('k', 'KeyK', 75, 4); await sleep(60);
+    await type('outline');
+    await p.key('Enter', 'Enter', 13); await sleep(200);
+    r.tabsAfterEnter = await tabs();
+    r.fileAfterEnter = await current();
+    // Escape closes without opening
+    await p.key('k', 'KeyK', 75, 4); await sleep(60);
+    await p.key('Escape', 'Escape', 27); await sleep(60);
+    r.escClosed = await q("document.getElementById('quick').hidden");
+    const ok = r.opened === true && r.emptyHint === 0 && r.first === 'docs/code.md' && (r.n < 2 || r.down !== r.first) && r.up === r.first
+      && r.shiftClosed === true && r.tabsAfterShift === 2 && r.fileAfterShift === 'docs/code.md'
+      && r.tabsAfterEnter === 2 && r.fileAfterEnter === 'docs/outline.md' && r.escClosed === true;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
 // ---- AC-120: q closes the current tab, as Alt W does; a pinned tab stays (PRD 7.5).
 checks['AC-120'] = async (cdp) => {
   const p = await openPage(cdp, null);
@@ -2050,9 +2097,12 @@ checks['AC-82'] = async (cdp) => {
     await q("document.activeElement && document.activeElement.blur(); true");
     await p.key('/', 'Slash', 191); r.slash = await focused();
     await q("document.activeElement.blur(); true");
-    await p.key('k', 'KeyK', 75, 4); r.cmdK = await focused();                 // Command K
-    await q("document.activeElement.blur(); true");
+    await p.key('k', 'KeyK', 75, 4); r.cmdK = await focused();                 // Command K opens quick open (AC-124)
+    await p.key('Escape', 'Escape', 27); await sleep(50);
+    await q("document.activeElement && document.activeElement.blur(); true");
     await p.key('k', 'KeyK', 75, 2); r.ctrlK = await focused();                // Control K
+    await p.key('Escape', 'Escape', 27); await sleep(50);
+    await p.key('/', 'Slash', 191); r.slash2 = await focused();               // / focuses the list's search
     // typing in the box does not trigger single keys
     const bg0 = await q("getComputedStyle(document.body).backgroundColor");
     await p.key('d', 'KeyD', 68);
@@ -2084,7 +2134,7 @@ checks['AC-82'] = async (cdp) => {
     r.help = await q("({open:!document.getElementById('shortcuts').hidden,rows:document.querySelectorAll('#shortcuts-table tr').length})");
     const t0 = await top(); await p.key('j', 'KeyJ', 74); await sleep(80); r.ignoredWhileOpen = (await top()) === t0;
     await p.key('Escape', 'Escape', 27); await sleep(100); r.helpClosed = await q("document.getElementById('shortcuts').hidden");
-    const ok = r.slash === 'search' && r.cmdK === 'search' && r.ctrlK === 'search' && r.typingSafe === true
+    const ok = r.slash === 'search' && r.cmdK === 'quick-input' && r.ctrlK === 'quick-input' && r.typingSafe === true
       && r.j === 80 && r.j2 === 160 && r.k === 80 && r.G === true && r.g === 0
       && r.o1 === 'true' && r.o2 === 'false' && r.dark === 'rgb(40, 42, 54)' && r.light === 'rgb(255, 255, 255)'
       && r.copied.length === 1 && r.copied[0] === 'outline.md'

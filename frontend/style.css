@@ -388,6 +388,20 @@ body.fullwidth #preview { max-width: none; }
 #shortcuts-open { flex: none; width: 30px; height: 28px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); cursor: pointer; font: 600 14px/1 inherit; }
 #shortcuts-open:hover { background: var(--hover); }
 
+/* quick open (PRD 7.5): a box near the top of the window, the matches below it */
+#quick { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; background: #0008; }
+#quick-card { width: min(560px, 92vw); padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: 0 10px 40px #0009; }
+#quick-input { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); font: inherit; font-size: 15px; outline: none; }
+#quick-input:focus { border-color: var(--accent, #6b8afd); }
+#quick-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 52vh; overflow-y: auto; }
+#quick-list li { display: block; padding: 5px 8px; border-radius: 5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; }
+#quick-list li.active { background: var(--hover); }
+#quick-list .fz-dir { color: var(--muted); }
+#quick-list mark { background: transparent; color: var(--mark-hit, #e5a50a); font-weight: 700; text-decoration: underline; }
+#quick-list .quick-empty { color: var(--muted); cursor: default; }
+#quick .settings-note { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; }
+#quick kbd { display: inline-block; min-width: 1.5em; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--control-bg); color: var(--fg); font: 12px ui-monospace, Menlo, monospace; text-align: center; }
+
 /* edit marks on text previews (PRD 7.4): a bar at the left of each changed line; CSV rows get a bar on their number */
 .text-preview .tl { position: relative; display: flex; }
 .text-preview .tn { flex: none; min-width: 3.5em; padding: 0 10px 0 8px; text-align: right; color: var(--muted); user-select: none; }

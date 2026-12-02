@@ -310,6 +310,31 @@
 
   var FUZZY_LIMIT = 200;
 
+  // The spans of a fuzzy result's path: the folder muted, the matched letters in a mark.
+  function fuzzyLabel(r) {
+    var cut = r.path.lastIndexOf('/') + 1;
+    var hit = {};
+    r.pos.forEach(function (x) { hit[x] = true; });
+    var spans = [];
+    [['fz-dir', 0, cut], ['fz-name', cut, r.path.length]].forEach(function (part) {
+      if (part[1] === part[2]) return;
+      var span = document.createElement('span');
+      span.className = part[0];
+      var i = part[1];
+      while (i < part[2]) {
+        var on = !!hit[i];
+        var j = i;
+        while (j < part[2] && !!hit[j] === on) j++;
+        var chunk = r.path.slice(i, j);
+        if (on) { var m = document.createElement('mark'); m.textContent = chunk; span.appendChild(m); }
+        else span.appendChild(document.createTextNode(chunk));
+        i = j;
+      }
+      spans.push(span);
+    });
+    return spans;
+  }
+
   // Matches as a flat list, best first: the full path with the matched letters marked.
   function renderFuzzy() {
     var res = L.fuzzyFiles(state.tree, state.query);
@@ -329,25 +354,7 @@
       a.dataset.path = r.path;
       a.title = r.path;
       a.appendChild(makeBadge(r.path));
-      var cut = r.path.lastIndexOf('/') + 1;
-      var hit = {};
-      r.pos.forEach(function (x) { hit[x] = true; });
-      [['fz-dir', 0, cut], ['fz-name', cut, r.path.length]].forEach(function (part) {
-        if (part[1] === part[2]) return;
-        var span = document.createElement('span');
-        span.className = part[0];
-        var i = part[1];
-        while (i < part[2]) {
-          var on = !!hit[i];
-          var j = i;
-          while (j < part[2] && !!hit[j] === on) j++;
-          var chunk = r.path.slice(i, j);
-          if (on) { var m = document.createElement('mark'); m.textContent = chunk; span.appendChild(m); }
-          else span.appendChild(document.createTextNode(chunk));
-          i = j;
-        }
-        a.appendChild(span);
-      });
+      fuzzyLabel(r).forEach(function (span) { a.appendChild(span); });
       li.appendChild(a);
       ul.appendChild(li);
     });
@@ -2141,6 +2148,86 @@
 
   function focusSearch() { searchInput.focus(); searchInput.select(); }
 
+  // ------------------------------------------------------------ quick open (PRD 7.5)
+  var quickEl = $('#quick');
+  var quickInput = $('#quick-input');
+  var quickList = $('#quick-list');
+  var QUICK_LIMIT = 50;
+  var quickResults = [];
+  var quickIndex = 0;
+  function quickOpen() { return !quickEl.hidden; }
+  function openQuick() {
+    lastFocus = document.activeElement;
+    quickEl.hidden = false;
+    quickInput.value = '';
+    renderQuick();
+    quickInput.focus();
+  }
+  function closeQuick() {
+    quickEl.hidden = true;
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+  function renderQuick() {
+    var query = quickInput.value;
+    quickResults = query.trim() ? L.fuzzyFiles(state.tree, query).slice(0, QUICK_LIMIT) : [];
+    quickIndex = 0;
+    quickList.textContent = '';
+    if (!quickResults.length) {
+      var li = document.createElement('li');
+      li.className = 'quick-empty';
+      li.textContent = query.trim() ? 'No file name matches' : 'Type part of a file name';
+      quickList.appendChild(li);
+      return;
+    }
+    quickResults.forEach(function (r, i) {
+      var li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.dataset.index = String(i);
+      li.title = r.path;
+      fuzzyLabel(r).forEach(function (span) { li.appendChild(span); });
+      quickList.appendChild(li);
+    });
+    markQuick();
+  }
+  function markQuick() {
+    var items = quickList.querySelectorAll('li[role="option"]');
+    for (var i = 0; i < items.length; i++) {
+      var on = i === quickIndex;
+      items[i].classList.toggle('active', on);
+      items[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) items[i].scrollIntoView({ block: 'nearest' });
+    }
+  }
+  // Enter opens in the active tab; Shift Enter (or a click with Ctrl/Cmd or Shift) in a tab of its own.
+  function chooseQuick(newTab) {
+    var r = quickResults[quickIndex];
+    if (!r) return;
+    closeQuick();
+    navigate(r.path, '', { newTab: newTab });
+  }
+  quickInput.addEventListener('input', renderQuick);
+  quickList.addEventListener('mousemove', function (e) {
+    var li = e.target.closest && e.target.closest('li[role="option"]');
+    if (li && Number(li.dataset.index) !== quickIndex) { quickIndex = Number(li.dataset.index); markQuick(); }
+  });
+  quickList.addEventListener('click', function (e) {
+    var li = e.target.closest && e.target.closest('li[role="option"]');
+    if (!li) return;
+    quickIndex = Number(li.dataset.index);
+    chooseQuick(e.shiftKey || e.metaKey || e.ctrlKey);
+  });
+  quickEl.addEventListener('click', function (e) { if (e.target === quickEl) closeQuick(); });
+  function quickKey(e) {
+    if (e.isComposing) return;
+    var n = quickResults.length;
+    if (e.key === 'Escape') { closeQuick(); }
+    else if (e.key === 'Enter') { chooseQuick(e.shiftKey); }
+    else if (e.key === 'ArrowDown' && n) { quickIndex = (quickIndex + 1) % n; markQuick(); }
+    else if (e.key === 'ArrowUp' && n) { quickIndex = (quickIndex - 1 + n) % n; markQuick(); }
+    else return;
+    e.preventDefault();
+  }
+
   document.addEventListener('keydown', function (e) {
     if (!diagramEl.hidden) {
       var dk = e.key;
@@ -2156,7 +2243,12 @@
     if (!settingsEl.hidden || !shortcutsEl.hidden) return;
     var mod = e.metaKey || e.ctrlKey;
     var key = e.key || '';
-    if (mod && !e.altKey && !e.shiftKey && key.toLowerCase() === 'k') { e.preventDefault(); focusSearch(); return; }
+    if (quickOpen()) {
+      if (mod && !e.altKey && !e.shiftKey && key.toLowerCase() === 'k') { e.preventDefault(); closeQuick(); return; }
+      if (e.target === quickInput || e.target === document.body) quickKey(e);
+      return;
+    }
+    if (mod && !e.altKey && !e.shiftKey && key.toLowerCase() === 'k') { e.preventDefault(); openQuick(); return; }
     if (e.altKey && !mod && e.code === 'KeyW') { e.preventDefault(); closeTab(state.active); return; }
     var t = e.target;
     var typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
