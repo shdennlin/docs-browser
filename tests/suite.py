@@ -158,7 +158,7 @@ def flatten(entries, prefix=""):
 
 
 # Unit tests that live in frontend/lib.test.js and run with node, not cargo.
-FRONTEND_UNIT_TESTS = {"UT-28", "UT-31", "UT-32", "UT-37", "UT-40", "UT-42"}
+FRONTEND_UNIT_TESTS = {"UT-28", "UT-31", "UT-32", "UT-37", "UT-40", "UT-42", "UT-45"}
 
 
 def node_unit_test(ctx):
@@ -520,7 +520,7 @@ def ac_36(ctx):
 CHROME_DEFAULT = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 BROWSER_IDS = ["AC-03b", "AC-04", "AC-05", "AC-06", "AC-07b", "AC-09", "AC-10", "AC-12b",
                "AC-13b", "AC-15", "AC-17", "AC-40", "AC-41", "AC-42", "AC-70", "AC-71", "AC-72", "AC-73", "AC-74", "AC-75", "AC-76", "AC-77", "AC-78", "AC-79", "AC-80", "AC-81", "AC-82", "AC-83", "AC-84", "AC-85", "AC-86", "AC-87",
-               "AC-90", "AC-92", "AC-93", "AC-95", "AC-98", "AC-99", "AC-100", "AC-101", "AC-102", "AC-103", "AC-104", "AC-105", "AC-106", "AC-107", "AC-110", "AC-111", "AC-112", "AC-113", "AC-114", "AC-115", "AC-116", "AC-117", "AC-118", "AC-119", "AC-120", "AC-121", "AC-122", "AC-123", "AC-124"]
+               "AC-90", "AC-92", "AC-93", "AC-95", "AC-98", "AC-99", "AC-100", "AC-101", "AC-102", "AC-103", "AC-104", "AC-105", "AC-106", "AC-107", "AC-110", "AC-111", "AC-112", "AC-113", "AC-114", "AC-115", "AC-116", "AC-117", "AC-118", "AC-119", "AC-120", "AC-121", "AC-122", "AC-123", "AC-124", "AC-125", "AC-126"]
 
 
 def run_browser(ctx, base, ids):

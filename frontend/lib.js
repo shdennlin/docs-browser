@@ -85,6 +85,20 @@
     return parts.join(' · ');
   }
 
+  // The changed lines of a block (PRD 7.4): consecutive changed lines (not 'c') as ranges, "3–5" or "7", one
+  // range per line of the result, joined with newlines. Empty when no line of the block is changed.
+  function changedLineRanges(marks, start, end) {
+    var runs = [];
+    var last = null;
+    for (var n = start; n <= end; n++) {
+      var s = marks.states.charAt(n - 1);
+      if (s !== 'u' && s !== 's') continue;
+      if (last && last[1] === n - 1) last[1] = n;
+      else { last = [n, n]; runs.push(last); }
+    }
+    return runs.map(function (r) { return r[0] === r[1] ? String(r[0]) : r[0] + '\u2013' + r[1]; }).join('\n');
+  }
+
   // ---------------------------------------------------------------- slugs (GitHub style)
   function slugify(text) {
     return String(text).trim().toLowerCase()
@@ -530,7 +544,7 @@
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,
     queryTokens: queryTokens, fuzzyMatch: fuzzyMatch, fuzzyFiles: fuzzyFiles, collectDirs: collectDirs,
-    formatAgo: formatAgo, blockMark: blockMark, editMarkText: editMarkText,
+    formatAgo: formatAgo, blockMark: blockMark, editMarkText: editMarkText, changedLineRanges: changedLineRanges,
     ext: ext, isMarkdown: isMarkdown, isHtml: isHtml, isSupported: isSupported,
     isImage: isPreviewImage, isPdf: isPdf, isPreviewText: isPreviewText, textLanguage: textLanguage,
     badgeFor: badgeFor,

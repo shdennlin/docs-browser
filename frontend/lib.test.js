@@ -294,3 +294,13 @@ test('ut_44 JSON search: keys and values in document order, with paths; the limi
   assert.equal(L.hasLongLine('a\nb', 2000), false);
 });
 
+
+// UT-45: a Markdown block's changed line numbers: consecutive changed lines become one range; committed lines are skipped.
+test('ut_45 changed line ranges: runs of changed lines, committed lines skipped', () => {
+  const marks = { states: 'cccsuccscu' }; // lines 1..10: changed at 4, 5, 8 and 10
+  assert.equal(L.changedLineRanges(marks, 1, 10), '4–5\n8\n10');
+  assert.equal(L.changedLineRanges(marks, 1, 3), '');
+  assert.equal(L.changedLineRanges(marks, 6, 6), '');
+  assert.equal(L.changedLineRanges(marks, 4, 5), '4–5');
+  assert.equal(L.changedLineRanges({ states: 'cuc' }, 1, 3), '2');
+});
