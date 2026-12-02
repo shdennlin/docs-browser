@@ -34,11 +34,11 @@
   function isPdf(path) { return inList(PDF, ext(path)); }
   function isPreviewText(path) { return inList(PREVIEW_TEXT, ext(path)); }
   function isCsv(path) { return ext(path) === 'csv'; }
-  // The highlighting language of a text preview (highlight.js name), or null for no highlighting (CSV, JSONL:
-  // one JSON value per line, which a JSON highlighter would flag as errors).
+  // The highlighting language of a text preview (highlight.js name), or null for no highlighting (CSV). JSONL is
+  // highlighted as JSON line by line: each line is one complete JSON value.
   function textLanguage(path) {
-    if (ext(path) === 'csv' || ext(path) === 'jsonl') return null;
-    return ext(path) === 'json' ? 'json' : 'yaml';
+    if (ext(path) === 'csv') return null;
+    return (ext(path) === 'json' || ext(path) === 'jsonl') ? 'json' : 'yaml';
   }
   // The small label before a tree entry: its CSS class and its text (PRD 7.3).
   // The type of a listed file: its CSS class, its name (the tooltip) and its icon file (frontend/icons,
@@ -415,6 +415,74 @@
     return { rows: rows, starts: starts };
   }
   function parseCsv(text) { return parseCsvRecords(text).rows; }
+  // JSON.parse for the viewer: the result, or the parser's message (a byte order mark is dropped first).
+  function parseJson(text) {
+    try {
+      return { ok: true, value: JSON.parse(String(text).replace(/^\uFEFF/, '')) };
+    } catch (e) {
+      return { ok: false, error: String(e.message) };
+    }
+  }
+  // The text of a collapsed node: "[ 12 items ]" or "{ 3 keys }".
+  function jsonSummary(value) {
+    if (Array.isArray(value)) return '[ ' + value.length + (value.length === 1 ? ' item ]' : ' items ]');
+    var n = Object.keys(value).length;
+    return '{ ' + n + (n === 1 ? ' key }' : ' keys }');
+  }
+  function isJson(path) { return ext(path) === 'json'; }
+  // A path segment is { key, index }: an object key, or an array index (key is its text).
+  // The label of a path: `items[1].token`.
+  function jsonPathLabel(segments) {
+    return segments.map(function (s, i) {
+      return s.index ? '[' + s.key + ']' : (i ? '.' : '') + s.key;
+    }).join('');
+  }
+  // Searches the parsed value for a text: object keys, and leaf values (strings, numbers, booleans, null).
+  // Returns at most `limit` results in document order: { segments, label, preview }, and truncated.
+  function jsonSearch(value, query, limit) {
+    var q = String(query).toLowerCase();
+    var out = [], truncated = false;
+    if (!q) return { results: out, truncated: false };
+    var stack = [{ v: value, segments: [], keyed: false }];
+    while (stack.length) {
+      var item = stack.pop();
+      var v = item.v;
+      if (item.segments.length) {
+        var last = item.segments[item.segments.length - 1];
+        var isLeaf = v === null || typeof v !== 'object';
+        var hit = (item.keyed && last.key.toLowerCase().indexOf(q) !== -1);
+        if (!hit && isLeaf) hit = String(v).toLowerCase().indexOf(q) !== -1;
+        if (hit) {
+          if (out.length >= limit) { truncated = true; break; }
+          var shown = isLeaf ? JSON.stringify(v) : jsonSummary(v);
+          out.push({ segments: item.segments, label: jsonPathLabel(item.segments), preview: shown.length > 80 ? shown.slice(0, 80) + '...' : shown });
+        }
+      }
+      if (v !== null && typeof v === 'object') {
+        var array = Array.isArray(v);
+        var keys = array ? v.map(function (x, i) { return i; }) : Object.keys(v);
+        for (var k = keys.length - 1; k >= 0; k--) {
+          stack.push({
+            v: v[keys[k]],
+            segments: item.segments.concat([{ key: String(keys[k]), index: array }]),
+            keyed: !array
+          });
+        }
+      }
+    }
+    return { results: out, truncated: truncated };
+  }
+  // True when a text has a very long line (a minified JSON file is one line).
+  function hasLongLine(text, limit) {
+    var s = String(text), start = 0;
+    for (var i = 0; i <= s.length; i++) {
+      if (i === s.length || s.charAt(i) === '\n') {
+        if (i - start > limit) return true;
+        start = i + 1;
+      }
+    }
+    return false;
+  }
   // The lines of a text: LF or CRLF separated, a final line break adds no empty line.
   function splitLines(text) {
     var s = String(text);
@@ -435,6 +503,12 @@
   // The tint class of a column; the palette has this many classes in style.css (rb0 .. rb5).
   var RAINBOW_COUNT = 6;
   function rainbowClass(index) { return 'rb' + (index % RAINBOW_COUNT); }
+  // A JSON key gets the same colour wherever it appears (PRD 7.4): a hash of its name, modulo the palette size.
+  function keyColorClass(name) {
+    var h = 0;
+    for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+    return 'rk' + (h % RAINBOW_COUNT);
+  }
 
   // ---------------------------------------------------------------- copy menu (PRD 7.4)
   // The last part of a path: 'docs/a.md' -> 'a.md'.
@@ -451,7 +525,7 @@
   return {
     SIDEBAR_DEFAULT: SIDEBAR_DEFAULT, SIDEBAR_MIN: SIDEBAR_MIN,
     fileName: fileName, parentFolder: parentFolder,
-    parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass,
+    parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, parseJson: parseJson, jsonSummary: jsonSummary, isJson: isJson, jsonPathLabel: jsonPathLabel, jsonSearch: jsonSearch, hasLongLine: hasLongLine, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass, keyColorClass: keyColorClass,
     isCsv: isCsv,
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,

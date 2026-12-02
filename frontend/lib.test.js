@@ -245,12 +245,13 @@ test('ut_31 CSV table: parsing, column letters, numbers, rainbow classes', () =>
   assert.equal(L.isCsv('data.json'), false);
 });
 
-test('ut_37 JSONL: its own badge and no highlighting (one JSON value per line)', () => {
+test('ut_37 JSONL: its own badge, highlighted as JSON line by line (one JSON value per line)', () => {
   assert.equal(L.badgeFor('events.jsonl').label, 'JSONL');
   assert.equal(L.badgeFor('events.jsonl').cls, 'jsonl');
   assert.equal(L.badgeFor('events.jsonl').src, '/icons/json.svg');
   assert.equal(L.badgeFor('data.json').label, 'JSON');
-  assert.equal(L.textLanguage('events.jsonl'), null);
+  assert.equal(L.textLanguage('events.jsonl'), 'json');
+  assert.equal(L.keyColorClass('event'), L.keyColorClass('event'));
   assert.equal(L.textLanguage('data.json'), 'json');
   assert.equal(L.isPreviewText('x.JSONL'), true);
 });
@@ -275,5 +276,21 @@ test('ut_42 CSV record start lines and line splitting (a quoted line break spans
   assert.deepEqual(L.splitLines('a\r\nb\n'), ['a', 'b']);
   assert.deepEqual(L.splitLines('a\n\nb'), ['a', '', 'b']);
   assert.deepEqual(L.splitLines(''), []);
+});
+
+test('ut_44 JSON search: keys and values in document order, with paths; the limit cuts the list', () => {
+  const v = { name: 'fixture', items: [1, 'needle', { token: 'x' }], token: 'fake' };
+  const r = L.jsonSearch(v, 'needle', 10);
+  assert.equal(r.results.length, 1);
+  assert.equal(r.results[0].label, 'items[1]');
+  assert.equal(L.jsonSearch(v, 'token', 10).results[0].label, 'items[2].token');
+  assert.equal(L.jsonSearch(v, 'f', 10).results.length, 2); // fixture, fake
+  assert.equal(L.jsonSearch({ a: 1, b: 2, c: 3 }, '', 10).results.length, 0);
+  const many = { list: Array.from({ length: 50 }, (_, i) => 'v' + i) };
+  const cut = L.jsonSearch(many, 'v', 5);
+  assert.equal(cut.results.length, 5);
+  assert.equal(cut.truncated, true);
+  assert.equal(L.hasLongLine('a\n' + 'x'.repeat(3000), 2000), true);
+  assert.equal(L.hasLongLine('a\nb', 2000), false);
 });
 

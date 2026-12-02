@@ -1087,24 +1087,288 @@ checks['AC-113'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
-// ---- AC-114: a long text preview is drawn in chunks (PRD 7.4): the first 400 lines at once, the rest as the reader
-// scrolls to the end; no line is lost.
+// ---- AC-114: a long text preview is a virtual window (PRD 7.5): only the rows near the reader are in the page, and
+// the scroll height covers the whole file, so the scroll bar and the row numbers are right from the start.
 checks['AC-114'] = async (cdp) => {
   const p = await openPage(cdp, null);
   try {
     const q = (e) => p.ev(e);
     await p.goto('/?file=docs/long.jsonl'); await p.ready();
     await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 0"), 8000, 50);
-    const first = await q("document.querySelectorAll('#preview .tl').length");
-    await q("document.querySelector('#preview .text-more').scrollIntoView(); true");
-    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 400"), 8000, 50);
-    const second = await q("document.querySelectorAll('#preview .tl').length");
-    await q("document.querySelector('#preview .text-more') && document.querySelector('#preview .text-more').scrollIntoView(); true");
-    await waitFor(() => p.ev("!document.querySelector('#preview .text-more')"), 8000, 50);
-    const all = await q("document.querySelectorAll('#preview .tl').length");
-    const last = await q("document.querySelector('#preview .tl:last-child .tn').textContent");
-    const ok = first === 400 && second > 400 && second < 1000 && all === 1000 && last === '1000';
-    return [ok, JSON.stringify({ first, second, all, last })];
+    const r = await q(`(function () {
+      var m = document.getElementById('main');
+      var rows = document.querySelectorAll('#preview .tl');
+      var rowH = rows[0].getBoundingClientRect().height;
+      return { rows: rows.length, first: rows[0].querySelector('.tn').textContent, rowH: rowH,
+               fullHeight: Math.round(m.scrollHeight), expected: Math.round(1000 * rowH) };
+    })()`);
+    const ok = r.rows > 0 && r.rows < 200 && r.first === '1' && r.fullHeight >= r.expected && r.fullHeight <= r.expected + 800;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
+// ---- AC-115: JSON keys are coloured by name (PRD 7.4): every key has a rainbow class, and the same key has the same
+// class on every line (events.jsonl has `event` and `n` on both lines).
+checks['AC-115'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/events.jsonl'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl .hljs-attr').length > 0"), 8000, 50);
+    const keys = await q(`(function () {
+      return Array.prototype.map.call(document.querySelectorAll('#preview .tl .hljs-attr'), function (k) {
+        return { name: k.textContent, cls: (k.className.match(/rk[0-5]/) || [''])[0] };
+      });
+    })()`);
+    const byName = {};
+    let consistent = true;
+    keys.forEach(function (k) {
+      if (!k.cls) consistent = false;
+      if (byName[k.name] && byName[k.name] !== k.cls) consistent = false;
+      byName[k.name] = k.cls;
+    });
+    const ok = keys.length === 4 && consistent && byName['"event"'] !== undefined && byName['"n"'] !== undefined;
+    return [ok, JSON.stringify({ count: keys.length, byName, consistent })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-116: a JSON file opens as a tree (PRD 7.4): folding nodes with the key colours and value types; the Text
+// button shows the text rows; a file that is not valid JSON shows the text with a note and no Tree.
+checks['AC-116'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/data.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    const tree = await q(`(function () {
+      var root = document.querySelector('#preview .jt > details');
+      var keys = Array.prototype.map.call(root.querySelectorAll(':scope > .jt-leaf .jt-key, :scope > details > summary .jt-key'), function (k) { return k.textContent; });
+      return { open: root.open, keys: keys, types: Array.prototype.map.call(document.querySelectorAll('#preview .jt-value'), function (v) { return v.className; }), treePressed: document.querySelector('.json-bar button[data-mode=tree]').getAttribute('aria-pressed') };
+    })()`);
+    // the items node is collapsed: its values are built only when it opens
+    const collapsed = await q("document.querySelectorAll('#preview .jt-value.jt-number').length");
+    await q("document.querySelector('#preview .jt > details > details > summary').click(); true");
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .jt-value.jt-number').length === 3"), 5000, 50);
+    const opened = await q("document.querySelectorAll('#preview .jt-value.jt-number').length");
+    await q("document.querySelector('.json-bar button[data-mode=text]').click(); true");
+    await waitFor(() => p.ev("!!document.querySelector('#preview pre.text-preview code')"), 5000, 50);
+    const text = await q("document.querySelector('#preview pre.text-preview code').textContent.indexOf('\"name\": \"fixture\"') !== -1");
+    await p.goto('/?file=docs/broken.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('.json-note')"), 5000, 50);
+    const broken = await q(`(function () {
+      return { note: document.querySelector('.json-note').textContent, treeDisabled: document.querySelector('.json-bar button[data-mode=tree]').disabled, text: !!document.querySelector('#preview pre.text-preview code') };
+    })()`);
+    const ok = tree.open === true && tree.keys.indexOf('"name": ') !== -1 && tree.keys.indexOf('"items": ') !== -1
+      && tree.types.some(function (c) { return c.indexOf('jt-string') !== -1; }) && collapsed === 0 && opened === 3
+      && tree.treePressed === 'true' && text === true
+      && broken.note.indexOf('Not valid JSON') === 0 && broken.treeDisabled === true && broken.text === true;
+    return [ok, JSON.stringify({ tree, collapsed, opened, text, broken })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-117: Expand all opens every node of the JSON tree and builds its children; Collapse all closes them. The
+// two buttons are off in the Text view (PRD 7.4).
+checks['AC-117'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/data.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    const before = await q("document.querySelectorAll('#preview .jt details[open]').length");
+    await q("document.querySelector('.json-bar button[data-tree-action=expand]').click(); true");
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .jt-value.jt-number').length === 3"), 5000, 50);
+    const expanded = await q(`(function () {
+      var all = document.querySelectorAll('#preview .jt details');
+      return { nodes: all.length, open: Array.prototype.filter.call(all, function (d) { return d.open; }).length,
+               numbers: document.querySelectorAll('#preview .jt-value.jt-number').length };
+    })()`);
+    await q("document.querySelector('.json-bar button[data-tree-action=collapse]').click(); true");
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .jt details[open]').length === 0"), 5000, 50);
+    const collapsed = await q("document.querySelectorAll('#preview .jt details[open]').length");
+    await q("document.querySelector('.json-bar button[data-mode=text]').click(); true");
+    await waitFor(() => p.ev("document.querySelector('.json-bar button[data-tree-action=expand]').disabled"), 5000, 50);
+    const textMode = await q("[document.querySelector('.json-bar button[data-tree-action=expand]').disabled, document.querySelector('.json-bar button[data-tree-action=collapse]').disabled]");
+    const ok = before === 1 && expanded.nodes > 1 && expanded.open === expanded.nodes && expanded.numbers === 3
+      && collapsed === 0 && textMode[0] === true && textMode[1] === true;
+    return [ok, JSON.stringify({ before, expanded, collapsed, textMode })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-118: G goes to the end of a text preview in one press and the last row is shown; g goes back to the top
+// (PRD 7.5). The window follows the scroll position, so the DOM stays small at both ends.
+checks['AC-118'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/long.jsonl'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 0"), 8000, 50);
+    await p.key('G', 'KeyG', 71);
+    await waitFor(() => p.ev("(function () { var m = document.getElementById('main'); return m.scrollTop + m.clientHeight >= m.scrollHeight - 2 && [...document.querySelectorAll('#preview .tl .tn')].some(function (n) { return n.textContent === '1000'; }); })()"), 8000, 50);
+    const end = await q(`(function () {
+      var m = document.getElementById('main');
+      return { atEnd: m.scrollTop + m.clientHeight >= m.scrollHeight - 2, rows: document.querySelectorAll('#preview .tl').length,
+               last: document.querySelector('#preview .tl:last-child .tn').textContent };
+    })()`);
+    await p.key('g', 'KeyG', 71);
+    await waitFor(() => p.ev("document.querySelector('#preview .tl .tn').textContent === '1'"), 8000, 50);
+    const top = await q("document.getElementById('main').scrollTop");
+    const ok = end.atEnd === true && end.last === '1000' && end.rows < 200 && top === 0;
+    return [ok, JSON.stringify({ end, top })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-119: the window follows the scroll position (PRD 7.5): in the middle of a long preview the rows shown are the
+// rows at that place, and the page still holds only a window of them.
+checks['AC-119'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/long.jsonl'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 0"), 8000, 50);
+    await q("(function () { var m = document.getElementById('main'); m.scrollTop = Math.round(m.scrollHeight / 2); return true; })()");
+    await waitFor(() => p.ev("[...document.querySelectorAll('#preview .tl .tn')].some(function (n) { return n.textContent === '500'; })"), 8000, 50);
+    const r = await q(`(function () {
+      var nums = [...document.querySelectorAll('#preview .tl .tn')].map(function (n) { return Number(n.textContent); });
+      return { rows: nums.length, first: nums[0], last: nums[nums.length - 1], has500: nums.indexOf(500) !== -1, has1: nums.indexOf(1) !== -1 };
+    })()`);
+    const ok = r.rows < 200 && r.has500 && !r.has1 && r.first < 500 && r.last > 500;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
+// ---- AC-124: Cmd/Ctrl K opens quick open; fuzzy matches; Enter opens here, Shift Enter in a new tab (PRD 7.5).
+checks['AC-124'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/'); await p.ready();
+    await q("Object.keys(localStorage).filter(k => k.indexOf('docs-browser.tabs.') === 0).forEach(k => localStorage.removeItem(k)); true");
+    await p.goto('/?file=docs/outline.md'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#tabs .tab').length === 1"), 5000, 50);
+    const r = {};
+    const open = () => q("!document.getElementById('quick').hidden");
+    const first = () => q("(document.querySelector('#quick-list li[role=option]')||{}).title || ''");
+    const active = () => q("(document.querySelector('#quick-list li.active')||{}).title || ''");
+    const type = (text) => q(`(function(){var i=document.getElementById('quick-input'); i.value=${JSON.stringify(text)}; i.dispatchEvent(new Event('input')); return true;})()`);
+    const tabs = () => q("document.querySelectorAll('#tabs .tab').length");
+    const current = () => q("new URL(location.href).searchParams.get('file')");
+
+    await p.key('k', 'KeyK', 75, 4); await sleep(60);
+    r.opened = await open();
+    r.emptyHint = await q("document.querySelectorAll('#quick-list li[role=option]').length");
+    await type('code');
+    r.first = await first();
+    r.n = await q("document.querySelectorAll('#quick-list li[role=option]').length");
+    await p.key('ArrowDown', 'ArrowDown', 40); r.down = await active();
+    await p.key('ArrowUp', 'ArrowUp', 38); r.up = await active();
+    // Shift Enter: the match opens in a tab of its own
+    await p.key('Enter', 'Enter', 13, 8); await sleep(200);
+    r.shiftClosed = await q("document.getElementById('quick').hidden");
+    r.tabsAfterShift = await tabs();
+    r.fileAfterShift = await current();
+    // Enter: replaces the active tab with the match
+    await p.key('k', 'KeyK', 75, 4); await sleep(60);
+    await type('outline');
+    await p.key('Enter', 'Enter', 13); await sleep(200);
+    r.tabsAfterEnter = await tabs();
+    r.fileAfterEnter = await current();
+    // Escape closes without opening
+    await p.key('k', 'KeyK', 75, 4); await sleep(60);
+    await p.key('Escape', 'Escape', 27); await sleep(60);
+    r.escClosed = await q("document.getElementById('quick').hidden");
+    const ok = r.opened === true && r.emptyHint === 0 && r.first === 'docs/code.md' && (r.n < 2 || r.down !== r.first) && r.up === r.first
+      && r.shiftClosed === true && r.tabsAfterShift === 2 && r.fileAfterShift === 'docs/code.md'
+      && r.tabsAfterEnter === 2 && r.fileAfterEnter === 'docs/outline.md' && r.escClosed === true;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
+// ---- AC-120: q closes the current tab, as Alt W does; a pinned tab stays (PRD 7.5).
+checks['AC-120'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/'); await p.ready();
+    await q("Object.keys(localStorage).filter(k => k.indexOf('docs-browser.tabs.') === 0).forEach(k => localStorage.removeItem(k)); true"); // remembered tabs from earlier checks
+    await p.goto('/?file=docs/code.md'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#tabs .tab').length === 1"), 5000, 50);
+    await p.key('q', 'KeyQ', 81);
+    await waitFor(() => p.ev("document.querySelectorAll('#tabs .tab').length === 0"), 5000, 50);
+    const closed = await q("document.querySelectorAll('#tabs .tab').length");
+    await p.goto('/?file=docs/code.md'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#tabs .tab').length === 1"), 5000, 50);
+    await q("document.querySelector('#tabs .tab .tab-pin').click(); true");
+    await sleep(100);
+    await p.key('q', 'KeyQ', 81);
+    await sleep(150);
+    const pinned = await q("document.querySelectorAll('#tabs .tab').length");
+    const ok = closed === 0 && pinned === 1;
+    return [ok, JSON.stringify({ closed, pinned })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-121: a JSON array in the tree shows one page of children (200) and a "Show more" button that adds the next
+// page; the last page has no button (PRD 7.4).
+checks['AC-121'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/many.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    await q("document.querySelector('#preview .jt > details > details > summary').click(); true"); // the items node (the root is open)
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .jt > details > details > .jt-more').length === 1"), 5000, 50);
+    const count = `document.querySelectorAll('#preview .jt > details > details > .jt-node').length`;
+    const first = await q(`(function () { return { children: ${count}, more: document.querySelector('#preview .jt > details > details > .jt-more').textContent }; })()`);
+    await q("document.querySelector('#preview .jt > details > details > .jt-more').click(); true");
+    await waitFor(() => p.ev(`${count} === 400`), 5000, 50);
+    await q("document.querySelector('#preview .jt > details > details > .jt-more').click(); true");
+    await waitFor(() => p.ev(`${count} === 450`), 5000, 50);
+    const last = await q(`(function () { return { children: ${count}, more: document.querySelectorAll('#preview .jt > details > details > .jt-more').length }; })()`);
+    const ok = first.children === 200 && first.more === 'Show 200 more (250 left)' && last.children === 450 && last.more === 0;
+    return [ok, JSON.stringify({ first, last })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-122: Find searches the JSON value; a result opens its path, flashes the value, and its copy button copies it
+// (PRD 7.4).
+checks['AC-122'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/many.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    await q(CLIP_STUB);
+    await q(`(function () { var f = document.querySelector('.json-find'); f.value = 'item-417'; f.dispatchEvent(new Event('input')); return true; })()`);
+    await waitFor(() => p.ev("document.querySelectorAll('.json-result').length === 1"), 5000, 50);
+    const label = await q("document.querySelector('.json-result').textContent");
+    await q("document.querySelector('.json-result').click(); true");
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt-hit')"), 5000, 50);
+    const hit = await q(`(function () { var h = document.querySelector('#preview .jt-hit'); return { text: h.querySelector('.jt-value').textContent, copy: !!h.querySelector('.jt-copy') }; })()`);
+    await q("document.querySelector('#preview .jt-hit .jt-copy').click(); true");
+    await sleep(80);
+    const copied = await q("window.__copied");
+    const ok = label.indexOf('items[417].label = "item-417"') === 0 && hit.text === '"item-417"' && hit.copy === true
+      && copied.length === 1 && copied[0] === 'item-417';
+    return [ok, JSON.stringify({ label, hit, copied })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-123: a minified JSON file (one long line) shows its text formatted in the Text view, with several rows and a
+// note; its tree works as usual (PRD 7.4).
+checks['AC-123'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/minified.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .jt > details')"), 5000, 50);
+    await q("document.querySelector('.json-bar button[data-mode=text]').click(); true");
+    await waitFor(() => p.ev("document.querySelectorAll('#preview .tl').length > 1"), 5000, 50);
+    const r = await q(`(function () {
+      var rows = document.querySelectorAll('#preview .tl');
+      return { rows: rows.length, note: (document.querySelector('.json-note') || {}).textContent || '', firstLine: rows[1].querySelector('.tc').textContent.trim(), tall: document.getElementById('main').scrollHeight > 10000 };
+    })()`);
+    const ok = r.rows > 20 && r.tall === true && r.note === 'One long line: shown formatted' && r.firstLine.indexOf('"rows": [') === 0;
+    return [ok, JSON.stringify(r)];
   } finally { await p.close(); }
 };
 
@@ -1124,7 +1388,7 @@ checks['AC-111'] = async (cdp) => {
     })()`);
     const files = await q("fetch('/files/docs/events.jsonl').then(function (x) { return x.status })");
     const ok = r.text.indexOf('"event": "start"') !== -1 && r.text.indexOf('"event": "stop"') !== -1
-      && r.highlighted === false && r.badge === 'JSONL' && r.src === '/icons/json.svg' && files === 404;
+      && r.highlighted === true && r.badge === 'JSONL' && r.src === '/icons/json.svg' && files === 404;
     return [ok, JSON.stringify({ ...r, files })];
   } finally { await p.close(); }
 };
@@ -1631,6 +1895,8 @@ checks['AC-98'] = async (cdp) => {
     await p.goto('/'); await p.ready();
     const tree = await q("[...document.querySelectorAll('#tree a[data-path]')].filter(a => /data\\.json$|config\\.yaml$/.test(a.dataset.path)).map(a => ({ p: a.dataset.path, badge: (a.querySelector('.badge') || {}).title }))");
     await p.goto('/?file=docs/data.json'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('.json-bar button[data-mode=tree]')"), 5000, 50);
+    await q("document.querySelector('.json-bar button[data-mode=text]').click(); true"); // the text view (the tree is the default)
     await waitFor(() => p.ev("!!document.querySelector('#preview pre.text-preview code')"), 5000, 50);
     const json = await q("(function () { var c = document.querySelector('#preview pre.text-preview code'); return { text: c.textContent, highlighted: c.querySelectorAll('span').length > 0, cls: c.className }; })()");
     await p.goto('/?file=docs/config.yaml'); await p.ready();
@@ -1831,9 +2097,12 @@ checks['AC-82'] = async (cdp) => {
     await q("document.activeElement && document.activeElement.blur(); true");
     await p.key('/', 'Slash', 191); r.slash = await focused();
     await q("document.activeElement.blur(); true");
-    await p.key('k', 'KeyK', 75, 4); r.cmdK = await focused();                 // Command K
-    await q("document.activeElement.blur(); true");
+    await p.key('k', 'KeyK', 75, 4); r.cmdK = await focused();                 // Command K opens quick open (AC-124)
+    await p.key('Escape', 'Escape', 27); await sleep(50);
+    await q("document.activeElement && document.activeElement.blur(); true");
     await p.key('k', 'KeyK', 75, 2); r.ctrlK = await focused();                // Control K
+    await p.key('Escape', 'Escape', 27); await sleep(50);
+    await p.key('/', 'Slash', 191); r.slash2 = await focused();               // / focuses the list's search
     // typing in the box does not trigger single keys
     const bg0 = await q("getComputedStyle(document.body).backgroundColor");
     await p.key('d', 'KeyD', 68);
@@ -1865,7 +2134,7 @@ checks['AC-82'] = async (cdp) => {
     r.help = await q("({open:!document.getElementById('shortcuts').hidden,rows:document.querySelectorAll('#shortcuts-table tr').length})");
     const t0 = await top(); await p.key('j', 'KeyJ', 74); await sleep(80); r.ignoredWhileOpen = (await top()) === t0;
     await p.key('Escape', 'Escape', 27); await sleep(100); r.helpClosed = await q("document.getElementById('shortcuts').hidden");
-    const ok = r.slash === 'search' && r.cmdK === 'search' && r.ctrlK === 'search' && r.typingSafe === true
+    const ok = r.slash === 'search' && r.cmdK === 'quick-input' && r.ctrlK === 'quick-input' && r.typingSafe === true
       && r.j === 80 && r.j2 === 160 && r.k === 80 && r.G === true && r.g === 0
       && r.o1 === 'true' && r.o2 === 'false' && r.dark === 'rgb(40, 42, 54)' && r.light === 'rgb(255, 255, 255)'
       && r.copied.length === 1 && r.copied[0] === 'outline.md'

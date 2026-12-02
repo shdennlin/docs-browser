@@ -310,6 +310,31 @@
 
   var FUZZY_LIMIT = 200;
 
+  // The spans of a fuzzy result's path: the folder muted, the matched letters in a mark.
+  function fuzzyLabel(r) {
+    var cut = r.path.lastIndexOf('/') + 1;
+    var hit = {};
+    r.pos.forEach(function (x) { hit[x] = true; });
+    var spans = [];
+    [['fz-dir', 0, cut], ['fz-name', cut, r.path.length]].forEach(function (part) {
+      if (part[1] === part[2]) return;
+      var span = document.createElement('span');
+      span.className = part[0];
+      var i = part[1];
+      while (i < part[2]) {
+        var on = !!hit[i];
+        var j = i;
+        while (j < part[2] && !!hit[j] === on) j++;
+        var chunk = r.path.slice(i, j);
+        if (on) { var m = document.createElement('mark'); m.textContent = chunk; span.appendChild(m); }
+        else span.appendChild(document.createTextNode(chunk));
+        i = j;
+      }
+      spans.push(span);
+    });
+    return spans;
+  }
+
   // Matches as a flat list, best first: the full path with the matched letters marked.
   function renderFuzzy() {
     var res = L.fuzzyFiles(state.tree, state.query);
@@ -329,25 +354,7 @@
       a.dataset.path = r.path;
       a.title = r.path;
       a.appendChild(makeBadge(r.path));
-      var cut = r.path.lastIndexOf('/') + 1;
-      var hit = {};
-      r.pos.forEach(function (x) { hit[x] = true; });
-      [['fz-dir', 0, cut], ['fz-name', cut, r.path.length]].forEach(function (part) {
-        if (part[1] === part[2]) return;
-        var span = document.createElement('span');
-        span.className = part[0];
-        var i = part[1];
-        while (i < part[2]) {
-          var on = !!hit[i];
-          var j = i;
-          while (j < part[2] && !!hit[j] === on) j++;
-          var chunk = r.path.slice(i, j);
-          if (on) { var m = document.createElement('mark'); m.textContent = chunk; span.appendChild(m); }
-          else span.appendChild(document.createTextNode(chunk));
-          i = j;
-        }
-        a.appendChild(span);
-      });
+      fuzzyLabel(r).forEach(function (span) { a.appendChild(span); });
       li.appendChild(a);
       ul.appendChild(li);
     });
@@ -810,76 +817,372 @@
     var text = await res.text();
     if (token !== state.token) return;
     if (L.isCsv(path)) return renderCsv(text, path, token);
-    // One row per line, so an edit mark can sit on its line. Each line is highlighted on its own (JSON, YAML).
-    // The rows come in chunks as the reader scrolls (PRD 7.4): a 4 MB file with 190k lines is too many nodes at once.
+    if (L.isJson(path)) return renderJson(text, path, token);
+    return renderTextRows(text, path, token);
+  }
+
+  // JSON (PRD 7.4): a tree of folding nodes (Tree, the default) or the text rows (Text). A file that is not valid
+  // JSON is shown as text, with a note. A node builds its children a page at a time (JSON_PAGE), then "Show more".
+  // Find searches the parsed value and opens the path of a result. Each value has a copy button. A file with a very
+  // long line (minified) shows its text formatted, since its rows cannot be shown one line each.
+  var jsonViewChoice = 'tree';
+  var JSON_PAGE = 200;
+  var JSON_FIND_LIMIT = 200;
+  var jsonFindTimer = 0;
+  function renderJson(text, path, token) {
+    var parsed = L.parseJson(text);
+    var formatted = parsed.ok && L.hasLongLine(text, 2000);
+    var textView = formatted ? JSON.stringify(parsed.value, null, 2) : text;
     stopTextChunks();
+    clear(els.preview);
+    var bar = document.createElement('div');
+    bar.className = 'json-bar';
+    var find = document.createElement('input');
+    find.type = 'search';
+    find.className = 'json-find';
+    find.placeholder = 'Find in tree';
+    find.setAttribute('aria-label', 'Find in tree');
+    var results = document.createElement('div');
+    results.className = 'json-results';
+    results.hidden = true;
+    var view = document.createElement('div');
+    view.className = 'json-view';
+    els.preview.appendChild(bar);
+    els.preview.appendChild(results);
+    els.preview.appendChild(view);
+    function runFind(query) {
+      clear(results);
+      results.hidden = !query;
+      if (!query) return;
+      var found = L.jsonSearch(parsed.value, query, JSON_FIND_LIMIT);
+      var note = document.createElement('div');
+      note.className = 'json-result-note';
+      note.textContent = found.results.length
+        ? found.results.length + (found.truncated ? '+' : '') + ' results'
+        : 'No results';
+      results.appendChild(note);
+      found.results.forEach(function (r) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'json-result';
+        b.textContent = r.label + ' = ' + r.preview;
+        b.addEventListener('click', function () { revealJsonPath(r.segments); });
+        results.appendChild(b);
+      });
+    }
+    find.addEventListener('input', function () {
+      clearTimeout(jsonFindTimer);
+      jsonFindTimer = setTimeout(function () { runFind(find.value); }, 200);
+    });
+    function show(mode) {
+      jsonViewChoice = mode;
+      clear(view);
+      clear(results);
+      results.hidden = true;
+      if (mode === 'tree' && parsed.ok) view.appendChild(renderJsonTree(parsed.value));
+      else renderTextRows(textView, path, token, view, formatted);
+      Array.prototype.forEach.call(bar.querySelectorAll('button[data-mode]'), function (b) {
+        b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+      });
+      var treeOn = mode === 'tree' && parsed.ok;
+      Array.prototype.forEach.call(bar.querySelectorAll('button[data-tree-action]'), function (b) { b.disabled = !treeOn; });
+      find.disabled = !treeOn;
+      if (!treeOn) find.value = '';
+    }
+    ['Tree', 'Text'].forEach(function (label) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.mode = label.toLowerCase();
+      b.textContent = label;
+      if (label === 'Tree' && !parsed.ok) { b.disabled = true; b.title = 'Not valid JSON: ' + parsed.error; }
+      b.addEventListener('click', function () { show(b.dataset.mode); });
+      bar.appendChild(b);
+    });
+    // Expand all opens every node (its first page of children); collapse all closes them.
+    [['expand', 'Expand all'], ['collapse', 'Collapse all']].forEach(function (action) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.treeAction = action[0];
+      b.textContent = action[1];
+      b.addEventListener('click', function () {
+        var root = view.querySelector('.jt > details');
+        if (!root) return;
+        if (action[0] === 'expand') openJsonTree(root); else closeJsonTree(root);
+      });
+      bar.appendChild(b);
+    });
+    bar.appendChild(find);
+    if (formatted) {
+      var fnote = document.createElement('span');
+      fnote.className = 'json-note';
+      fnote.textContent = 'One long line: shown formatted';
+      bar.appendChild(fnote);
+    }
+    if (!parsed.ok) {
+      var note = document.createElement('span');
+      note.className = 'json-note';
+      note.textContent = 'Not valid JSON, shown as text (' + parsed.error + ')';
+      bar.appendChild(note);
+    }
+    show(parsed.ok ? jsonViewChoice : 'text');
+  }
+
+  // The path of a result opens: each folder on it builds and opens, and the value is shown and flashed.
+  function revealJsonPath(segments) {
+    var root = els.preview.querySelector('.json-view > .jt > details');
+    if (!root) return;
+    var node = root;
+    var target = null;
+    for (var s = 0; s < segments.length; s++) {
+      var child = findJsonChild(node, segments[s].key);
+      if (!child) return;
+      if (s === segments.length - 1) { target = child; break; }
+      if (child.tagName !== 'DETAILS') return;
+      if (child.jtFill) child.jtFill();
+      child.open = true;
+      node = child;
+    }
+    if (!target) return;
+    target.scrollIntoView({ block: 'center' });
+    target.classList.add('jt-hit');
+    setTimeout(function () { target.classList.remove('jt-hit'); }, 1500);
+  }
+  // A child of a node by its key, loading pages of the node until it is found.
+  function findJsonChild(node, key) {
+    if (node.jtFill) node.jtFill();
+    node.open = true;
+    var find = function () {
+      return Array.prototype.find.call(node.children, function (c) { return c.jtKey === key; }) || null;
+    };
+    var found = find();
+    var more = !!node.jtMore;
+    // jtMore adds the next page and says whether more remain; the page just added is searched too.
+    while (!found && more) {
+      more = node.jtMore();
+      found = find();
+    }
+    return found;
+  }
+  // Opens a node and, recursively, the children already built under it. A node builds its first page of children.
+  function openJsonTree(node) {
+    if (node.jtFill) node.jtFill();
+    node.open = true;
+    Array.prototype.forEach.call(node.children, function (c) {
+      if (c.tagName === 'DETAILS') openJsonTree(c);
+    });
+  }
+  function closeJsonTree(node) {
+    node.open = false;
+    Array.prototype.forEach.call(node.querySelectorAll('details'), function (c) { c.open = false; });
+  }
+
+  function renderJsonTree(value) {
+    var root = document.createElement('div');
+    root.className = 'jt';
+    root.appendChild(jsonNode(null, value, 0, false));
+    return root;
+  }
+  // A key: an object key coloured by its name, or an array index.
+  function jsonKey(key, isIndex) {
+    var k = document.createElement('span');
+    k.className = 'jt-key ' + (isIndex ? 'jt-index' : L.keyColorClass(key));
+    k.textContent = isIndex ? key : JSON.stringify(key) + ': ';
+    return k;
+  }
+  // The copy button of a value: its text (a string as it is, anything else as formatted JSON).
+  function jsonCopyButton(value) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'jt-copy';
+    b.textContent = '❐';
+    b.title = 'Copy this value';
+    b.setAttribute('aria-label', 'Copy this value');
+    b.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation(); // do not open or close the node
+      var text = typeof value === 'string' ? value
+        : (value !== null && typeof value === 'object') ? JSON.stringify(value, null, 2)
+        : String(value);
+      copyText(text);
+    });
+    return b;
+  }
+  function jsonNode(key, value, depth, isIndex) {
+    if (value !== null && typeof value === 'object') {
+      var d = document.createElement('details');
+      d.className = 'jt-node';
+      var s = document.createElement('summary');
+      if (key !== null) s.appendChild(jsonKey(key, isIndex));
+      var count = document.createElement('span');
+      count.className = 'jt-count';
+      count.textContent = L.jsonSummary(value);
+      s.appendChild(count);
+      s.appendChild(jsonCopyButton(value));
+      d.appendChild(s);
+      var array = Array.isArray(value);
+      var keys = array ? value.map(function (v, i) { return i; }) : Object.keys(value);
+      var shown = 0;
+      var built = false;
+      var more = null;
+      // Adds the next page of children, before the "Show more" button.
+      function addPage() {
+        var end = Math.min(shown + JSON_PAGE, keys.length);
+        for (; shown < end; shown++) {
+          var k = keys[shown];
+          var child = jsonNode(array ? String(k) : k, value[k], depth + 1, array);
+          child.jtKey = String(k);
+          d.insertBefore(child, more);
+        }
+        if (shown < keys.length) {
+          if (!more) {
+            more = document.createElement('div');
+            more.className = 'jt-more';
+            more.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); addPage(); });
+            d.appendChild(more);
+          }
+          more.textContent = 'Show ' + Math.min(JSON_PAGE, keys.length - shown) + ' more (' + (keys.length - shown) + ' left)';
+        } else if (more) {
+          more.remove();
+          more = null;
+        }
+      }
+      d.jtFill = function () {
+        if (built) return;
+        built = true;
+        addPage();
+      };
+      // Loads the next page; true while more children remain.
+      d.jtMore = function () {
+        d.jtFill();
+        if (shown < keys.length) addPage();
+        return shown < keys.length;
+      };
+      d.addEventListener('toggle', function () { if (d.open) d.jtFill(); });
+      if (depth === 0) { d.open = true; d.jtFill(); }
+      return d;
+    }
+    var row = document.createElement('div');
+    row.className = 'jt-leaf';
+    if (key !== null) row.appendChild(jsonKey(key, isIndex));
+    var v = document.createElement('span');
+    var kind = value === null ? 'null' : typeof value;
+    v.className = 'jt-value jt-' + kind;
+    v.textContent = kind === 'string' ? JSON.stringify(value) : String(value);
+    row.appendChild(v);
+    row.appendChild(jsonCopyButton(value));
+    return row;
+  }
+
+  // The text rows of a text preview (PRD 7.4, 7.5). The file's lines are kept as text; only the rows near the
+  // reader's position are in the page, so memory and the time per scroll stay flat for any file size. Rows are one
+  // line high (white-space: pre), so the full height is the line count times one row height and the scroll bar
+  // is right for the whole file from the start.
+  var TEXT_OVERSCAN = 40; // rows kept above and below the visible ones
+  var textWindow = null;  // { scroller, onScroll } while a text preview is shown
+  function stopTextChunks() {
+    if (textWindow) {
+      textWindow.scroller.removeEventListener('scroll', textWindow.onScroll);
+      window.removeEventListener('resize', textWindow.onScroll);
+    }
+    textWindow = null;
+  }
+  function renderTextRows(text, path, token, host, noMarks) {
+    stopTextChunks();
+    var main = $('#main');
+    var lines = L.splitLines(text);
+    var lang = L.textLanguage(path);
+    var hl = !!(lang && window.hljs && window.hljs.getLanguage && window.hljs.getLanguage(lang));
     var pre = document.createElement('pre');
     pre.className = 'text-preview';
     var code = document.createElement('code');
-    var lang = L.textLanguage(path);
-    var hl = !!(lang && window.hljs && window.hljs.getLanguage && window.hljs.getLanguage(lang));
     if (lang) code.className = 'language-' + lang + (hl ? ' hljs' : '');
-    var lines = L.splitLines(text);
-    var sentinel = document.createElement('div');
-    sentinel.className = 'text-more';
+    var topSpace = document.createElement('div');
+    var box = document.createElement('div');
+    var bottomSpace = document.createElement('div');
+    code.appendChild(topSpace);
+    code.appendChild(box);
+    code.appendChild(bottomSpace);
     pre.appendChild(code);
-    pre.appendChild(sentinel);
-    clear(els.preview);
-    els.preview.appendChild(pre);
-    var marksReady = fetchMarks(path, token);
-    var next = 0;
-    function appendChunk() {
-      var end = Math.min(next + TEXT_CHUNK, lines.length);
-      var rows = [];
-      for (var i = next; i < end; i++) {
-        var line = lines[i];
-        var row = document.createElement('div');
-        row.className = 'tl';
-        var num = document.createElement('span');
-        num.className = 'tn';
-        num.textContent = String(i + 1);
-        var body = document.createElement('span');
-        body.className = 'tc';
-        if (hl) {
-          try { body.innerHTML = window.hljs.highlight(line, { language: lang, ignoreIllegals: true }).value; } catch (e) { body.textContent = line; }
-        } else {
-          body.textContent = line;
-        }
-        if (!line) body.textContent = ' ';
-        row.appendChild(num);
-        row.appendChild(body);
-        code.appendChild(row);
-        rows.push({ el: row, start: i + 1, end: i + 1 });
-      }
-      next = end;
-      marksReady.then(function (marks) { if (marks && token === state.token) markItems(marks, rows); });
-      return next < lines.length;
-    }
-    appendChunk();
-    if (next >= lines.length) { sentinel.remove(); return; }
-    // When the sentinel after the last row is in view, the next chunk is added. Re-observing makes the browser
-    // report the sentinel again, so a tall window fills with several chunks at once.
-    textChunker = { observer: null };
-    textChunker.observer = new IntersectionObserver(function (entries) {
-      if (token !== state.token || !textChunker) return stopTextChunks();
-      if (!entries[0].isIntersecting) return;
-      if (appendChunk()) {
-        textChunker.observer.unobserve(sentinel);
-        textChunker.observer.observe(sentinel);
+    clear(host || els.preview);
+    (host || els.preview).appendChild(pre);
+    if (!lines.length) return;
+
+    var marks = null;
+    // One line of the file as a row: its number, and its text (highlighted per line for JSON and YAML).
+    function makeRow(i) {
+      var line = lines[i];
+      var row = document.createElement('div');
+      row.className = 'tl';
+      var num = document.createElement('span');
+      num.className = 'tn';
+      num.textContent = String(i + 1);
+      var body = document.createElement('span');
+      body.className = 'tc';
+      if (hl) {
+        try {
+          body.innerHTML = window.hljs.highlight(line, { language: lang, ignoreIllegals: true }).value;
+          // JSON keys get a rainbow colour by name (PRD 7.4)
+          body.querySelectorAll('.hljs-attr').forEach(function (k) { k.classList.add(L.keyColorClass(k.textContent)); });
+        } catch (e) { body.textContent = line; }
       } else {
-        stopTextChunks();
-        sentinel.remove();
+        body.textContent = line;
       }
-    }, { root: null, rootMargin: '400px 0px' });
-    textChunker.observer.observe(sentinel);
+      if (!line) body.textContent = ' ';
+      row.appendChild(num);
+      row.appendChild(body);
+      if (marks) markItems(marks, [{ el: row, start: i + 1, end: i + 1 }]);
+      return row;
+    }
+    // One sample row sets the height of every row.
+    box.appendChild(makeRow(0));
+    var rowH = Math.max(1, box.firstChild.getBoundingClientRect().height);
+    clear(box);
+
+    var first = -1, last = -1;
+    // Builds the rows of the window the reader can see (plus the overscan) and sizes the spaces around them.
+    function update() {
+      if (token !== state.token || !pre.isConnected) return stopTextChunks();
+      var mr = main.getBoundingClientRect();
+      var codeTop = code.getBoundingClientRect().top - mr.top + main.scrollTop; // content y of the code block
+      var view = main.scrollTop - codeTop;                                     // the viewport top, in rows from the top
+      var a = Math.max(0, Math.floor(view / rowH) - TEXT_OVERSCAN);
+      var b = Math.min(lines.length, Math.ceil((view + main.clientHeight) / rowH) + TEXT_OVERSCAN);
+      if (b < a) b = a;
+      if (a === first && b === last) return;
+      first = a;
+      last = b;
+      clear(box);
+      for (var i = a; i < b; i++) box.appendChild(makeRow(i));
+      topSpace.style.height = a * rowH + 'px';
+      bottomSpace.style.height = (lines.length - b) * rowH + 'px';
+    }
+    var pending = false;
+    function onScroll() {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(function () { pending = false; update(); });
+    }
+    textWindow = { scroller: main, onScroll: onScroll, update: update };
+    main.addEventListener('scroll', onScroll);
+    window.addEventListener('resize', onScroll);
+    update();
+    // The marks arrive after the first rows: the window is built again with them.
+    if (noMarks) return;
+    fetchMarks(path, token).then(function (m) {
+      if (!m || !textWindow || textWindow.onScroll !== onScroll) return;
+      marks = m;
+      first = last = -1;
+      update();
+    });
   }
 
-  // The chunked text preview: stopped when another file is shown.
-  var TEXT_CHUNK = 400;
-  var textChunker = null;
-  function stopTextChunks() {
-    if (textChunker) textChunker.observer.disconnect();
-    textChunker = null;
+  // G goes to the end of the file: the window follows the scroll position (PRD 7.5).
+  function scrollToEnd() {
+    var main = $('#main');
+    main.scrollTop = main.scrollHeight;
+    // The window follows on the next frame; building it now and scrolling again lands on the real end at once.
+    if (textWindow && textWindow.update) textWindow.update();
+    main.scrollTop = main.scrollHeight;
   }
 
   // CSV files are a read-only table, like a spreadsheet (PRD 7.4). Every cell is written with textContent, so
@@ -1845,6 +2148,86 @@
 
   function focusSearch() { searchInput.focus(); searchInput.select(); }
 
+  // ------------------------------------------------------------ quick open (PRD 7.5)
+  var quickEl = $('#quick');
+  var quickInput = $('#quick-input');
+  var quickList = $('#quick-list');
+  var QUICK_LIMIT = 50;
+  var quickResults = [];
+  var quickIndex = 0;
+  function quickOpen() { return !quickEl.hidden; }
+  function openQuick() {
+    lastFocus = document.activeElement;
+    quickEl.hidden = false;
+    quickInput.value = '';
+    renderQuick();
+    quickInput.focus();
+  }
+  function closeQuick() {
+    quickEl.hidden = true;
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+  function renderQuick() {
+    var query = quickInput.value;
+    quickResults = query.trim() ? L.fuzzyFiles(state.tree, query).slice(0, QUICK_LIMIT) : [];
+    quickIndex = 0;
+    quickList.textContent = '';
+    if (!quickResults.length) {
+      var li = document.createElement('li');
+      li.className = 'quick-empty';
+      li.textContent = query.trim() ? 'No file name matches' : 'Type part of a file name';
+      quickList.appendChild(li);
+      return;
+    }
+    quickResults.forEach(function (r, i) {
+      var li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.dataset.index = String(i);
+      li.title = r.path;
+      fuzzyLabel(r).forEach(function (span) { li.appendChild(span); });
+      quickList.appendChild(li);
+    });
+    markQuick();
+  }
+  function markQuick() {
+    var items = quickList.querySelectorAll('li[role="option"]');
+    for (var i = 0; i < items.length; i++) {
+      var on = i === quickIndex;
+      items[i].classList.toggle('active', on);
+      items[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) items[i].scrollIntoView({ block: 'nearest' });
+    }
+  }
+  // Enter opens in the active tab; Shift Enter (or a click with Ctrl/Cmd or Shift) in a tab of its own.
+  function chooseQuick(newTab) {
+    var r = quickResults[quickIndex];
+    if (!r) return;
+    closeQuick();
+    navigate(r.path, '', { newTab: newTab });
+  }
+  quickInput.addEventListener('input', renderQuick);
+  quickList.addEventListener('mousemove', function (e) {
+    var li = e.target.closest && e.target.closest('li[role="option"]');
+    if (li && Number(li.dataset.index) !== quickIndex) { quickIndex = Number(li.dataset.index); markQuick(); }
+  });
+  quickList.addEventListener('click', function (e) {
+    var li = e.target.closest && e.target.closest('li[role="option"]');
+    if (!li) return;
+    quickIndex = Number(li.dataset.index);
+    chooseQuick(e.shiftKey || e.metaKey || e.ctrlKey);
+  });
+  quickEl.addEventListener('click', function (e) { if (e.target === quickEl) closeQuick(); });
+  function quickKey(e) {
+    if (e.isComposing) return;
+    var n = quickResults.length;
+    if (e.key === 'Escape') { closeQuick(); }
+    else if (e.key === 'Enter') { chooseQuick(e.shiftKey); }
+    else if (e.key === 'ArrowDown' && n) { quickIndex = (quickIndex + 1) % n; markQuick(); }
+    else if (e.key === 'ArrowUp' && n) { quickIndex = (quickIndex - 1 + n) % n; markQuick(); }
+    else return;
+    e.preventDefault();
+  }
+
   document.addEventListener('keydown', function (e) {
     if (!diagramEl.hidden) {
       var dk = e.key;
@@ -1860,7 +2243,12 @@
     if (!settingsEl.hidden || !shortcutsEl.hidden) return;
     var mod = e.metaKey || e.ctrlKey;
     var key = e.key || '';
-    if (mod && !e.altKey && !e.shiftKey && key.toLowerCase() === 'k') { e.preventDefault(); focusSearch(); return; }
+    if (quickOpen()) {
+      if (mod && !e.altKey && !e.shiftKey && key.toLowerCase() === 'k') { e.preventDefault(); closeQuick(); return; }
+      if (e.target === quickInput || e.target === document.body) quickKey(e);
+      return;
+    }
+    if (mod && !e.altKey && !e.shiftKey && key.toLowerCase() === 'k') { e.preventDefault(); openQuick(); return; }
     if (e.altKey && !mod && e.code === 'KeyW') { e.preventDefault(); closeTab(state.active); return; }
     var t = e.target;
     var typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
@@ -1871,8 +2259,9 @@
       case ']': stepTab(1); break;
       case 'j': main.scrollBy(0, 80); break;
       case 'k': main.scrollBy(0, -80); break;
+      case 'q': closeTab(state.active); break; // as Alt W: a pinned tab stays
       case 'g': main.scrollTop = 0; break;
-      case 'G': main.scrollTop = main.scrollHeight; break;
+      case 'G': scrollToEnd(); break;
       case 'o': setPinned(!outlineWrap.classList.contains('pinned'), true); break;
       case 'd': switchTheme(effectiveDark() ? 'light' : 'dark', true); break;
       case 'c': if (state.current) copyChosen('name'); break;

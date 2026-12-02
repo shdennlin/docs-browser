@@ -73,6 +73,49 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "N
 #tree a.selected { background: var(--sel-bg); color: var(--sel-fg); }
 /* Favorites: a star per file row and folder summary, shown on hover or when starred; the list above the tree */
 #tree li.file-row { display: flex; align-items: center; gap: 2px; }
+/* JSON tree view: find, copy, paging (PRD 7.4) */
+.json-find { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); min-width: 160px; }
+.json-results { max-height: 180px; overflow: auto; margin-bottom: 8px; padding: 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+.json-result-note { color: var(--muted); margin-bottom: 4px; }
+.json-result { display: block; width: 100%; text-align: left; font: inherit; font-family: ui-monospace, Menlo, Consolas, monospace; padding: 2px 6px; border: 0; border-radius: 4px; background: none; color: var(--fg); cursor: pointer; overflow-wrap: anywhere; }
+.json-result:hover { background: var(--hover); }
+.jt-copy { margin-left: 6px; padding: 0 4px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; opacity: .35; font-size: 12px; }
+.jt-copy:hover, summary:hover > .jt-copy, .jt-leaf:hover > .jt-copy { opacity: 1; }
+.jt-more { margin-left: 16px; padding: 2px 6px; color: var(--muted); cursor: pointer; font-size: 12px; }
+.jt-more:hover { color: var(--fg); }
+.jt-hit { outline: 2px solid var(--sel-bg); outline-offset: 2px; border-radius: 4px; }
+
+/* JSON tree view (PRD 7.4) */
+.json-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 12px; }
+.json-bar button { font: inherit; padding: 2px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--control-bg); color: var(--fg); cursor: pointer; }
+.json-bar button[aria-pressed="true"] { background: var(--sel-bg); color: var(--sel-fg); border-color: var(--sel-bg); }
+.json-bar button:disabled { opacity: .5; cursor: default; }
+.json-note { color: var(--muted); }
+.jt { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; }
+.jt details { margin-left: 16px; }
+.jt details > summary { cursor: pointer; list-style-position: outside; }
+.jt-count { color: var(--muted); margin-left: 6px; }
+.jt-leaf { margin-left: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.jt-index { color: var(--muted); }
+.jt-string { color: #4aa85a; }
+.jt-number { color: #3d9be0; }
+.jt-boolean { color: #9a6fe0; }
+.jt-null { color: var(--muted); font-style: italic; }
+#preview .jt-key.rk0 { color: #e0605a; }
+#preview .jt-key.rk1 { color: #d9963a; }
+#preview .jt-key.rk2 { color: #4aa85a; }
+#preview .jt-key.rk3 { color: #3d9be0; }
+#preview .jt-key.rk4 { color: #9a6fe0; }
+#preview .jt-key.rk5 { color: #e0609e; }
+
+/* JSON keys in a rainbow, one colour per key name (PRD 7.4) */
+#preview .tc .rk0 { color: #e0605a; }
+#preview .tc .rk1 { color: #d9963a; }
+#preview .tc .rk2 { color: #4aa85a; }
+#preview .tc .rk3 { color: #3d9be0; }
+#preview .tc .rk4 { color: #9a6fe0; }
+#preview .tc .rk5 { color: #e0609e; }
+
 /* the sentinel of a chunked text preview (PRD 7.4) */
 .text-more { height: 1px; }
 
@@ -344,6 +387,20 @@ body.fullwidth #preview { max-width: none; }
 
 #shortcuts-open { flex: none; width: 30px; height: 28px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); cursor: pointer; font: 600 14px/1 inherit; }
 #shortcuts-open:hover { background: var(--hover); }
+
+/* quick open (PRD 7.5): a box near the top of the window, the matches below it */
+#quick { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; background: #0008; }
+#quick-card { width: min(560px, 92vw); padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: 0 10px 40px #0009; }
+#quick-input { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); font: inherit; font-size: 15px; outline: none; }
+#quick-input:focus { border-color: var(--accent, #6b8afd); }
+#quick-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 52vh; overflow-y: auto; }
+#quick-list li { display: block; padding: 5px 8px; border-radius: 5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; }
+#quick-list li.active { background: var(--hover); }
+#quick-list .fz-dir { color: var(--muted); }
+#quick-list mark { background: transparent; color: var(--mark-hit, #e5a50a); font-weight: 700; text-decoration: underline; }
+#quick-list .quick-empty { color: var(--muted); cursor: default; }
+#quick .settings-note { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; }
+#quick kbd { display: inline-block; min-width: 1.5em; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--control-bg); color: var(--fg); font: 12px ui-monospace, Menlo, monospace; text-align: center; }
 
 /* edit marks on text previews (PRD 7.4): a bar at the left of each changed line; CSV rows get a bar on their number */
 .text-preview .tl { position: relative; display: flex; }
