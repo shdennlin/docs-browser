@@ -1319,6 +1319,7 @@
       var info = await r.json();
       if (token !== state.token) return;
       state.absolutePath = typeof info.absolutePath === 'string' ? info.absolutePath : null;
+      fitPathBar();
       updateCopyMenu();
       clear(bar);
       var now = Date.now();
@@ -1371,6 +1372,7 @@
     }
     state.current = path;
     state.absolutePath = null; // until this file's info arrives (loadInfo)
+    fitPathBar();
     updateCopyButton();
     markSelected(true);
     if (!path) {
@@ -1889,6 +1891,28 @@
   var copyWrap = $('#copy-wrap'), copyToggle = $('#copy-toggle'), copyMenu = $('#copy-menu');
   var copyTimer = null;
   var ABSOLUTE_ITEMS = ['fullFile', 'fullFolder'];
+  // ------------------------------------------------------------ path bar (PRD 7.5)
+  // The path of the open file, under the tab bar and above the scrolling preview. The file name is always
+  // whole; the folders shorten from the left to fit the width (L.fitFolder). The tooltip is the full path
+  // once the server has sent it (loadInfo), else the relative path.
+  var pathBar = $('#pathbar');
+  var pathDir = pathBar.querySelector('.pb-dir');
+  var pathName = pathBar.querySelector('.pb-name');
+  function fitPathBar() {
+    var rel = state.current || '';
+    pathBar.hidden = !rel;
+    if (!rel) { pathDir.textContent = ''; pathName.textContent = ''; return; }
+    var cut = rel.lastIndexOf('/');
+    var folder = cut === -1 ? '' : rel.slice(0, cut);
+    pathName.textContent = rel.slice(cut + 1);
+    pathBar.title = state.absolutePath || rel;
+    pathDir.textContent = L.fitFolder(folder, function (text) {
+      pathDir.textContent = text;
+      return pathDir.scrollWidth <= pathDir.clientWidth;
+    });
+  }
+  if (window.ResizeObserver) new ResizeObserver(function () { if (state.current) fitPathBar(); }).observe(pathBar);
+
   function updateCopyButton() {
     copyWrap.hidden = !state.current;
     setCopyMenuOpen(false);

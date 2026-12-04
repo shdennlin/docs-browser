@@ -1283,6 +1283,40 @@ checks['AC-124'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-127: the path of the open file sits under the tab bar and stays there while the preview scrolls; at a
+// narrow width the file name stays whole and the folders shorten from the left (PRD 7.5).
+checks['AC-127'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    const file = 'docs/path-bar/a-folder-with-a-long-label/another-long-folder-label-for-the-check/short/long-path-check.md';
+    await p.goto(`/?file=${file}`); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#pathbar:not([hidden]) .pb-name')"), 8000, 100);
+    const read = `(function () {
+      var bar = document.getElementById('pathbar');
+      var dir = bar.querySelector('.pb-dir'), name = bar.querySelector('.pb-name');
+      var main = document.getElementById('main');
+      return { parent: bar.parentElement.id, dir: dir.textContent, name: name.textContent, title: bar.title,
+        barTop: Math.round(bar.getBoundingClientRect().top), mainTop: Math.round(main.getBoundingClientRect().top),
+        mainScroll: main.scrollTop, barOverflow: bar.scrollWidth > bar.clientWidth,
+        nameWhole: name.scrollWidth <= name.clientWidth };
+    })()`;
+    const wide = await q(read);
+    await q("document.getElementById('main').scrollTop = 600");
+    const scrolled = await q(read);
+    await p.viewport(560, 800);
+    await waitFor(() => p.ev("document.querySelector('#pathbar .pb-dir').textContent.indexOf('\\u2026') === 0"), 3000, 50);
+    const narrow = await q(read);
+    const full = 'docs/path-bar/a-folder-with-a-long-label/another-long-folder-label-for-the-check/short/';
+    const ok = wide.parent === 'content' && wide.name === 'long-path-check.md' && wide.dir === full
+      && wide.title.endsWith(file) && wide.barTop < wide.mainTop
+      && scrolled.mainScroll > 0 && scrolled.barTop === wide.barTop && scrolled.mainTop === wide.mainTop
+      && narrow.dir === '…/short/'
+      && narrow.name === 'long-path-check.md' && narrow.nameWhole && !narrow.barOverflow;
+    return [ok, JSON.stringify({ wide, scrolled, narrow })];
+  } finally { await p.close(); }
+};
+
 // ---- AC-125: a changed Markdown block shows its changed line numbers in a margin beside its bar (PRD 7.4);
 // a committed block shows none.
 checks['AC-125'] = async (cdp) => {

@@ -536,9 +536,26 @@
     return i === 0 ? '/' : s.slice(0, i);
   }
 
+  // The path bar (PRD 7.5): a folder shortened from the left until `fits(text)` says the text fits on one line.
+  // The whole folder when it fits, else the longest run of last folders that fits ('…/guides/api/'). When even
+  // the last folder does not fit, it is returned alone: the page cuts its end with an ellipsis. The folder has
+  // no slash at either end; '' (a file in the root) gives ''.
+  function fitFolder(folder, fits) {
+    if (!folder) return '';
+    var full = folder + '/';
+    if (fits(full)) return full;
+    var parts = folder.split('/');
+    if (parts.length === 1) return full;
+    for (var k = 1; k < parts.length; k++) {
+      var text = '…/' + parts.slice(k).join('/') + '/';
+      if (fits(text)) return text;
+    }
+    return '…/' + parts[parts.length - 1] + '/';
+  }
+
   return {
     SIDEBAR_DEFAULT: SIDEBAR_DEFAULT, SIDEBAR_MIN: SIDEBAR_MIN,
-    fileName: fileName, parentFolder: parentFolder,
+    fileName: fileName, parentFolder: parentFolder, fitFolder: fitFolder,
     parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, parseJson: parseJson, jsonSummary: jsonSummary, isJson: isJson, jsonPathLabel: jsonPathLabel, jsonSearch: jsonSearch, hasLongLine: hasLongLine, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass, keyColorClass: keyColorClass,
     isCsv: isCsv,
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,

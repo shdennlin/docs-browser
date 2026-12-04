@@ -353,6 +353,13 @@ body.fullwidth #preview { max-width: none; }
 .folder-btn svg { width: 12px; height: 12px; }
 #mode-row #expand-all, #mode-row #collapse-all { display: inline-flex; align-items: center; justify-content: center; }
 
+/* the path of the open file, under the tab bar and above the scrolling preview, so it stays in view (PRD 7.5);
+   the file name is always whole, the folders shorten from the left */
+#pathbar { flex: none; display: flex; align-items: baseline; min-width: 0; padding: 3px 14px; border-bottom: 1px solid var(--border); background: var(--bg); color: var(--muted); font: 12px/1.5 ui-monospace, Menlo, monospace; }
+#pathbar[hidden] { display: none; }
+#pathbar .pb-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pathbar .pb-name { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+
 /* tabs */
 #tabs { flex: none; display: flex; align-items: stretch; gap: 2px; padding-bottom: 0; padding: 4px 6px 0 6px; overflow-x: auto; background: var(--bg); scrollbar-width: thin; }
 /* the tab bar: the tabs, and at its right end the copy menu button (#copy-wrap); hidden when both are */
