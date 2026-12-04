@@ -126,6 +126,10 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "N
 #preview .edit-u::before, #preview .edit-s::before { content: ""; position: absolute; left: -12px; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; }
 #preview .edit-u::before { background: #2ea043; }
 #preview .edit-s::before { background: #388bfd; }
+/* a changed block joined to the next changed block: its bar runs down over the gap (PRD 7.4) */
+#preview .edit-joined.edit-u::before, #preview .edit-joined.edit-s::before { bottom: calc(-1 * var(--edit-gap, 0px) - 2px); }
+/* the changed line numbers of a Markdown block, in a narrow margin left of its bar (PRD 7.4) */
+#preview .edit-u[data-edit-lines]::after, #preview .edit-s[data-edit-lines]::after { content: attr(data-edit-lines); position: absolute; right: calc(100% + 16px); top: 2px; min-width: 2.5em; font-size: 11px; line-height: 1.4; color: var(--muted); text-align: right; white-space: pre; }
 /* a file or folder that git ignores is gray, as in VS Code (PRD 7.3) */
 #tree a.git-ignored, #tree .folder-name.git-ignored { color: var(--muted); }
 #tree li.file-row > a { flex: 1 0 auto; } /* never narrower than its name, as before the star: nowrap names scroll */
@@ -348,6 +352,13 @@ body.fullwidth #preview { max-width: none; }
 .folder-btn { display: inline-flex; align-items: center; }
 .folder-btn svg { width: 12px; height: 12px; }
 #mode-row #expand-all, #mode-row #collapse-all { display: inline-flex; align-items: center; justify-content: center; }
+
+/* the path of the open file, under the tab bar and above the scrolling preview, so it stays in view (PRD 7.5);
+   the file name is always whole, the folders shorten from the left */
+#pathbar { flex: none; display: flex; align-items: baseline; min-width: 0; padding: 3px 14px; border-bottom: 1px solid var(--border); background: var(--bg); color: var(--muted); font: 12px/1.5 ui-monospace, Menlo, monospace; }
+#pathbar[hidden] { display: none; }
+#pathbar .pb-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pathbar .pb-name { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 
 /* tabs */
 #tabs { flex: none; display: flex; align-items: stretch; gap: 2px; padding-bottom: 0; padding: 4px 6px 0 6px; overflow-x: auto; background: var(--bg); scrollbar-width: thin; }

@@ -294,3 +294,23 @@ test('ut_44 JSON search: keys and values in document order, with paths; the limi
   assert.equal(L.hasLongLine('a\nb', 2000), false);
 });
 
+
+// UT-46: the path bar's folder is shortened from the left, the file name is never part of it.
+test('ut_46 path bar folder: whole when it fits, else the last folders, else an ellipsis', () => {
+  assert.equal(L.fitFolder('', () => false), ''); // a file in the root: no folder
+  assert.equal(L.fitFolder('docs/a', (t) => t.length <= 20), 'docs/a/');
+  assert.equal(L.fitFolder('docs/guides/api', (t) => t.length <= 13), '…/guides/api/');
+  assert.equal(L.fitFolder('docs/guides/api', (t) => t.length <= 6), '…/api/');
+  assert.equal(L.fitFolder('docs/guides/api', (t) => t.length <= 3), '…/api/'); // the last folder, cut by the page
+  assert.equal(L.fitFolder('docs', () => false), 'docs/'); // a single folder is never shortened
+});
+
+// UT-45: a Markdown block's changed line numbers: consecutive changed lines become one range; committed lines are skipped.
+test('ut_45 changed line ranges: runs of changed lines, committed lines skipped', () => {
+  const marks = { states: 'cccsuccscu' }; // lines 1..10: changed at 4, 5, 8 and 10
+  assert.equal(L.changedLineRanges(marks, 1, 10), '4–5\n8\n10');
+  assert.equal(L.changedLineRanges(marks, 1, 3), '');
+  assert.equal(L.changedLineRanges(marks, 6, 6), '');
+  assert.equal(L.changedLineRanges(marks, 4, 5), '4–5');
+  assert.equal(L.changedLineRanges({ states: 'cuc' }, 1, 3), '2');
+});

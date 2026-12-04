@@ -1053,7 +1053,7 @@ checks['AC-112'] = async (cdp) => {
     })()`);
     const untracked = await q("fetch('/api/marks?path=repo-demo/b.md').then(function (x) { return x.status })");
     const ok = r.oneClass === '' && /^T, \d+ years? ago$/.test(r.oneTitle)
-      && r.twoClass === 'edit-s' && r.twoTitle.indexOf('Uncommitted changes, staged') === 0
+      && /^edit-s( edit-joined)?$/.test(r.twoClass) && r.twoTitle.indexOf('Uncommitted changes, staged') === 0 // joined to the next (AC-126)
       && r.threeClass === 'edit-u' && r.threeTitle.indexOf('Uncommitted changes, not staged') === 0
       && pop.shown === true && pop.text.indexOf('Uncommitted changes, staged') === 0 && pop.native === false && pop.inside === true
       && untracked === 404;
@@ -1279,6 +1279,90 @@ checks['AC-124'] = async (cdp) => {
     const ok = r.opened === true && r.emptyHint === 0 && r.first === 'docs/code.md' && (r.n < 2 || r.down !== r.first) && r.up === r.first
       && r.shiftClosed === true && r.tabsAfterShift === 2 && r.fileAfterShift === 'docs/code.md'
       && r.tabsAfterEnter === 2 && r.fileAfterEnter === 'docs/outline.md' && r.escClosed === true;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
+// ---- AC-127: the path of the open file sits under the tab bar and stays there while the preview scrolls; at a
+// narrow width the file name stays whole and the folders shorten from the left (PRD 7.5).
+checks['AC-127'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    const file = 'docs/path-bar/a-folder-with-a-long-label/another-long-folder-label-for-the-check/short/long-path-check.md';
+    await p.goto(`/?file=${file}`); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#pathbar:not([hidden]) .pb-name')"), 8000, 100);
+    const read = `(function () {
+      var bar = document.getElementById('pathbar');
+      var dir = bar.querySelector('.pb-dir'), name = bar.querySelector('.pb-name');
+      var main = document.getElementById('main');
+      return { parent: bar.parentElement.id, dir: dir.textContent, name: name.textContent, title: bar.title,
+        barTop: Math.round(bar.getBoundingClientRect().top), mainTop: Math.round(main.getBoundingClientRect().top),
+        mainScroll: main.scrollTop, barOverflow: bar.scrollWidth > bar.clientWidth,
+        nameWhole: name.scrollWidth <= name.clientWidth };
+    })()`;
+    const wide = await q(read);
+    await q("document.getElementById('main').scrollTop = 600");
+    const scrolled = await q(read);
+    await p.viewport(560, 800);
+    await waitFor(() => p.ev("document.querySelector('#pathbar .pb-dir').textContent.indexOf('\\u2026') === 0"), 3000, 50);
+    const narrow = await q(read);
+    const full = 'docs/path-bar/a-folder-with-a-long-label/another-long-folder-label-for-the-check/short/';
+    const ok = wide.parent === 'content' && wide.name === 'long-path-check.md' && wide.dir === full
+      && wide.title.endsWith(file) && wide.barTop < wide.mainTop
+      && scrolled.mainScroll > 0 && scrolled.barTop === wide.barTop && scrolled.mainTop === wide.mainTop
+      && narrow.dir === '…/short/'
+      && narrow.name === 'long-path-check.md' && narrow.nameWhole && !narrow.barOverflow;
+    return [ok, JSON.stringify({ wide, scrolled, narrow })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-125: a changed Markdown block shows its changed line numbers in a margin beside its bar (PRD 7.4);
+// a committed block shows none.
+checks['AC-125'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=repo-demo/marks.md'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .edit-u[data-edit-lines]')"), 8000, 100);
+    const r = await q(`(function () {
+      var out = {};
+      out.blocks = Array.prototype.map.call(document.querySelectorAll('#preview [data-edit-lines]'), function (el) {
+        return { lines: el.dataset.editLines, state: el.classList.contains('edit-u') ? 'u' : 's',
+                 after: getComputedStyle(el, '::after').content };
+      });
+      var plain = document.querySelector('#preview [data-lines="3-3"]');
+      out.plainHasLines = !!(plain && plain.hasAttribute('data-edit-lines'));
+      return out;
+    })()`);
+    const ok = JSON.stringify(r.blocks) === JSON.stringify([
+      { lines: '5', state: 's', after: '"5"' },
+      { lines: '7', state: 'u', after: '"7"' },
+    ]) && r.plainHasLines === false;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
+// ---- AC-126: two changed Markdown blocks that follow each other share one bar: the upper bar runs down over
+// the gap (PRD 7.4). A changed block with no changed neighbour is not joined.
+checks['AC-126'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=repo-demo/marks.md'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .edit-joined')"), 8000, 100);
+    const r = await q(`(function () {
+      var five = document.querySelector('#preview [data-lines="5-5"]');
+      var seven = document.querySelector('#preview [data-lines="7-7"]');
+      var h = five.getBoundingClientRect().height;
+      return {
+        fiveJoined: five.classList.contains('edit-joined'),
+        sevenJoined: seven.classList.contains('edit-joined'),
+        barHeight: parseFloat(getComputedStyle(five, '::before').height) - h, // the bar's extra length below the block
+        gap: parseFloat(five.style.getPropertyValue('--edit-gap'))
+      };
+    })()`);
+    const ok = r.fiveJoined === true && r.sevenJoined === false && r.gap > 0 && Math.abs(r.barHeight - r.gap) < 1.5;
     return [ok, JSON.stringify(r)];
   } finally { await p.close(); }
 };

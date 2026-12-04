@@ -716,7 +716,7 @@
     applyEditMarks(path, token, Array.prototype.map.call(els.preview.querySelectorAll('[data-lines]'), function (el) {
       var r = el.dataset.lines.split('-');
       return { el: el, start: Number(r[0]), end: Number(r[1]) };
-    })); // not awaited: the marks come after the page
+    }), true); // not awaited: the marks come after the page
   }
 
   // Edit marks (PRD 7.4): a bar on each changed block (green: not staged, blue: staged) and, on hover, the
@@ -732,7 +732,8 @@
     } catch (e) { marks = null; }
     return token === state.token ? marks : null;
   }
-  function markItems(marks, items) {
+  // `withLines` (Markdown, PRD 7.4): also put the changed line numbers in a narrow margin beside the bar.
+  function markItems(marks, items, withLines) {
     var now = Date.now();
     items.forEach(function (it) {
       var mark = L.blockMark(marks, it.start, it.end);
@@ -740,11 +741,32 @@
       else if (mark.state === 's') it.el.classList.add('edit-s');
       var text = L.editMarkText(mark, now);
       if (text) it.el.dataset.editText = text;
+      if (withLines && mark.state) {
+        var lines = L.changedLineRanges(marks, it.start, it.end);
+        if (lines) it.el.dataset.editLines = lines;
+      }
     });
   }
-  async function applyEditMarks(path, token, items) {
+  async function applyEditMarks(path, token, items, withLines) {
     var marks = await fetchMarks(path, token);
-    if (marks) markItems(marks, items);
+    if (!marks) return;
+    markItems(marks, items, withLines);
+    if (withLines) joinEditBars(items);
+  }
+  // Two changed Markdown blocks that follow each other in the page share one bar: the upper block's bar runs
+  // down over the gap to the lower one (PRD 7.4). Only neighbours are joined, so a committed block between
+  // them keeps its gap. The gap is measured after layout and set as a custom property.
+  function joinEditBars(items) {
+    items.forEach(function (it) {
+      var next = it.el.nextElementSibling;
+      var changed = function (el) { return el && (el.classList.contains('edit-u') || el.classList.contains('edit-s')); };
+      if (!changed(it.el) || !changed(next)) return;
+      var gap = next.getBoundingClientRect().top - it.el.getBoundingClientRect().bottom;
+      if (gap > 0) {
+        it.el.style.setProperty('--edit-gap', gap + 'px');
+        it.el.classList.add('edit-joined');
+      }
+    });
   }
 
   // The edit-mark popover (PRD 7.4): a box that appears on hover, with no native tooltip delay.
@@ -1297,6 +1319,7 @@
       var info = await r.json();
       if (token !== state.token) return;
       state.absolutePath = typeof info.absolutePath === 'string' ? info.absolutePath : null;
+      fitPathBar();
       updateCopyMenu();
       clear(bar);
       var now = Date.now();
@@ -1349,6 +1372,7 @@
     }
     state.current = path;
     state.absolutePath = null; // until this file's info arrives (loadInfo)
+    fitPathBar();
     updateCopyButton();
     markSelected(true);
     if (!path) {
@@ -1867,6 +1891,28 @@
   var copyWrap = $('#copy-wrap'), copyToggle = $('#copy-toggle'), copyMenu = $('#copy-menu');
   var copyTimer = null;
   var ABSOLUTE_ITEMS = ['fullFile', 'fullFolder'];
+  // ------------------------------------------------------------ path bar (PRD 7.5)
+  // The path of the open file, under the tab bar and above the scrolling preview. The file name is always
+  // whole; the folders shorten from the left to fit the width (L.fitFolder). The tooltip is the full path
+  // once the server has sent it (loadInfo), else the relative path.
+  var pathBar = $('#pathbar');
+  var pathDir = pathBar.querySelector('.pb-dir');
+  var pathName = pathBar.querySelector('.pb-name');
+  function fitPathBar() {
+    var rel = state.current || '';
+    pathBar.hidden = !rel;
+    if (!rel) { pathDir.textContent = ''; pathName.textContent = ''; return; }
+    var cut = rel.lastIndexOf('/');
+    var folder = cut === -1 ? '' : rel.slice(0, cut);
+    pathName.textContent = rel.slice(cut + 1);
+    pathBar.title = state.absolutePath || rel;
+    pathDir.textContent = L.fitFolder(folder, function (text) {
+      pathDir.textContent = text;
+      return pathDir.scrollWidth <= pathDir.clientWidth;
+    });
+  }
+  if (window.ResizeObserver) new ResizeObserver(function () { if (state.current) fitPathBar(); }).observe(pathBar);
+
   function updateCopyButton() {
     copyWrap.hidden = !state.current;
     setCopyMenuOpen(false);

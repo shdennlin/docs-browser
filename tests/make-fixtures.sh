@@ -287,6 +287,11 @@ if command -v git >/dev/null 2>&1; then
   )
 fi
 
+# A deep file with long folder names and enough lines to scroll: the path bar (AC-127) shortens its folders.
+mkdir -p docs/path-bar/a-folder-with-a-long-label/another-long-folder-label-for-the-check/short
+{ echo "# Long path"; for i in $(seq 1 120); do echo "Line $i of the long path check."; echo; done; } \
+  > docs/path-bar/a-folder-with-a-long-label/another-long-folder-label-for-the-check/short/long-path-check.md
+
 # Symlinks (cannot be committed reliably).
 ln -s docs link-in
 ln -s /etc link-out
