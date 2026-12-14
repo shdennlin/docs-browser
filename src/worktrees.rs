@@ -214,7 +214,8 @@ pub fn discover_with(
                 }
                 let mounted = if sub.as_os_str().is_empty() { folder.clone() } else { folder.join(&sub) };
                 let Ok(mounted) = fs::canonicalize(&mounted) else { continue };
-                if !mounted.is_dir() || roots.iter().any(|r| covered_by(r, &mounted, include_hidden, ignored)) {
+                // A tracked symlink named like the subfolder must not lead out of its worktree.
+                if !mounted.starts_with(&folder) || !mounted.is_dir() || roots.iter().any(|r| covered_by(r, &mounted, include_hidden, ignored)) {
                     continue;
                 }
                 if found.len() >= MAX_MOUNTS {
@@ -379,5 +380,26 @@ mod tests {
         let capped = discover_with(&root, false, &[], &|_| Some(all.clone()));
         assert_eq!(capped.mounts.len(), MAX_MOUNTS);
         assert_eq!(capped.warnings.len(), 1, "{:?}", capped.warnings);
+    }
+
+    /// A worktree whose copy of the served subfolder is a symlink out of the worktree is not mounted.
+    #[test]
+    fn ut_48_symlinked_subfolder_is_not_mounted() {
+        let base = TestDir::new("ut48link");
+        base.mkdir("r/.git");
+        base.write("r/docs/a.md", "# a");
+        base.mkdir("wt/.git");
+        base.write("elsewhere/secret.md", "# secret");
+        base.symlink(base.path.join("elsewhere"), "wt/docs");
+        base.mkdir("ok/.git");
+        base.write("ok/docs/a.md", "# ok");
+        let root = fs::canonicalize(base.path.join("r/docs")).unwrap();
+        let entries = vec![
+            WorktreeEntry { path: base.path.join("wt"), bare: false, prunable: false },
+            WorktreeEntry { path: base.path.join("ok"), bare: false, prunable: false },
+        ];
+        let got = discover_with(&root, false, &[], &|_| Some(entries.clone()));
+        let labels: Vec<_> = got.mounts.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, vec!["ok"], "{got:?}");
     }
 }
