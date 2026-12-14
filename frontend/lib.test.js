@@ -333,3 +333,22 @@ test('ut_52 links inside a worktree mount stay in that mount', () => {
   assert.equal(L.rewriteImageSrc('../../pic.png', f), null);
   assert.equal(L.rewriteImageSrc('pic.png', f), '/files/' + L.encodePath('@worktrees/feat/docs/pic.png'));
 });
+
+// UT-55: the full-screen viewer's fit and zoom rules.
+test('ut_55 viewer fit and zoom', () => {
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + ' vs ' + b);
+  near(L.fitScale(1000, 800, 320, 200, 1), 1);
+  near(L.fitScale(1000, 800, 4000, 1000, 1), 0.23);
+  near(L.fitScale(1000, 800, 500, 4000, 1), 0.184);
+  near(L.fitScale(1000, 800, 100, 50, 4), 4);
+  for (const bad of [0, -5, 'x', NaN]) near(L.fitScale(1000, 800, bad, 200, 1), 1);
+  assert.deepEqual(L.zoomView({ x: 0, y: 0, s: 1 }, 2, 100, 50), { x: -100, y: -50, s: 2 });
+  const v = L.zoomView({ x: 30, y: -20, s: 1.5 }, 1.7, 210, 90);
+  near((210 - v.x) / v.s, (210 - 30) / 1.5); near((90 - v.y) / v.s, (90 + 20) / 1.5);
+  assert.equal(L.zoomView({ x: 0, y: 0, s: 19 }, 10, 5, 5).s, 20);
+  assert.equal(L.zoomView({ x: 0, y: 0, s: 0.06 }, 0.1, 5, 5).s, 0.05);
+  const top = L.zoomView({ x: 3, y: 4, s: 20 }, 2, 9, 9);
+  assert.deepEqual(top, { x: 3, y: 4, s: 20 });
+  assert.deepEqual(L.zoomView({ x: 1, y: 2, s: 3 }, 0, 9, 9), { x: 1, y: 2, s: 3 });
+  assert.deepEqual(L.zoomView({ x: 1, y: 2, s: 3 }, -1, 9, 9), { x: 1, y: 2, s: 3 });
+});

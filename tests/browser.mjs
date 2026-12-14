@@ -1679,6 +1679,76 @@ checks['AC-85'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-133: an image of the preview opens in the full-screen viewer (pinch or wheel zoom, drag, double click, keys)
+checks['AC-133'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    const r = {};
+    await p.goto('/?file=docs/wide.png'); await p.ready();
+    await waitFor(() => p.ev("(function () { var i = document.querySelector('#preview img.media-image'); return !!i && i.complete && i.naturalWidth > 0; })()"), 5000, 50);
+    const hidden = () => q("document.getElementById('diagram-view').hidden");
+    const clickImage = async () => {
+      const b = await q("(function(){var b=document.querySelector('#preview img.media-image').getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()");
+      await p.mouse('mousePressed', b.x, b.y); await p.mouse('mouseReleased', b.x, b.y); await sleep(150);
+    };
+    r.closedAtFirst = await hidden();
+    await clickImage();
+    r.open = !(await hidden());
+    r.name = await q("document.getElementById('diagram-view').getAttribute('aria-label')");
+    const rect = () => q(`(function(){var b=document.querySelector('#diagram-pan img').getBoundingClientRect();return {l:b.left,t:b.top,w:b.width,h:b.height}})()`);
+    const scale = () => q("parseFloat(document.getElementById('diagram-view').dataset.scale)");
+    const view = await q("({w:innerWidth,h:innerHeight})");
+    const a = await rect(); const s0 = await scale();
+    r.natural = await q("document.querySelector('#diagram-pan img').naturalWidth");
+    r.fits = a.l >= 0 && a.t >= 0 && a.l + a.w <= view.w && a.t + a.h <= view.h && s0 <= 1.0001;
+    const cx = a.l + a.w * 0.25, cy = a.t + a.h * 0.5;
+    await p.mouse('mouseWheel', cx, cy, { deltaX: 0, deltaY: -300, buttons: 0 }); await sleep(100);
+    const b = await rect(); const s1 = await scale();
+    r.zoomIn = s1 > s0 * 1.3;
+    r.anchored = Math.abs(((cx - a.l) / a.w) - ((cx - b.l) / b.w)) < 0.01 && Math.abs(((cy - a.t) / a.h) - ((cy - b.t) / b.h)) < 0.01;
+    await p.mouse('mouseWheel', cx, cy, { deltaX: 0, deltaY: 600, buttons: 0 }); await sleep(100);
+    r.zoomOut = (await scale()) < s1;
+    const s2 = await scale();
+    await p.mouse('mouseWheel', cx, cy, { deltaX: 0, deltaY: -120, buttons: 0, modifiers: 2 }); await sleep(100);
+    r.pinch = (await scale()) > s2 * 1.5;
+    for (let i = 0; i < 40; i++) await p.mouse('mouseWheel', cx, cy, { deltaX: 0, deltaY: -800, buttons: 0 });
+    await sleep(100); r.maxClamped = (await scale()) <= 20.0001;
+    for (let i = 0; i < 80; i++) await p.mouse('mouseWheel', cx, cy, { deltaX: 0, deltaY: 800, buttons: 0 });
+    await sleep(100); r.minClamped = (await scale()) >= 0.0499;
+    await q("document.getElementById('diagram-fit').click()"); await sleep(100);
+    r.fitBack = Math.abs((await scale()) - s0) < 1e-6;
+    const c = await rect();
+    const sx = view.w / 2, sy = view.h - 60;
+    await p.mouse('mousePressed', sx, sy);
+    for (const k of [0.3, 0.7, 1]) await p.mouse('mouseMoved', sx + 90 * k, sy - 60 * k);
+    await p.mouse('mouseReleased', sx + 90, sy - 60); await sleep(100);
+    const d = await rect();
+    r.dragged = Math.abs((d.l - c.l) - 90) < 2 && Math.abs((d.t - c.t) + 60) < 2 && Math.abs(d.w - c.w) < 0.5;
+    await p.mouse('mouseWheel', cx, cy, { deltaX: 0, deltaY: -300, buttons: 0 }); await sleep(80);
+    await q("document.getElementById('diagram-stage').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 200, clientY: 200 }))"); await sleep(100);
+    r.dblclickFits = Math.abs((await scale()) - s0) < 1e-6;
+    await p.key('+', 'Equal', 187); await sleep(60); r.plusKey = (await scale()) > s0;
+    await p.key('0', 'Digit0', 48); await sleep(60); r.zeroKey = Math.abs((await scale()) - s0) < 1e-6;
+    await p.key('Escape', 'Escape', 27); await sleep(100);
+    r.closedByEscape = await q("document.getElementById('diagram-view').hidden && document.getElementById('diagram-pan').children.length === 0");
+    await clickImage(); r.reopens = !(await hidden());
+    await p.key('Escape', 'Escape', 27); await sleep(100);
+    await p.goto('/?file=docs/viewer.md'); await p.ready();
+    await waitFor(() => p.ev("document.querySelectorAll('#preview img').length === 2 && [...document.querySelectorAll('#preview img')].every(i => i.complete)"), 5000, 50);
+    r.zoomable = await q("[...document.querySelectorAll('#preview img')].map(i => i.classList.contains('zoomable'))");
+    await q("document.querySelectorAll('#preview img')[0].click()"); await sleep(150);
+    r.plainOpens = !(await hidden());
+    await p.key('Escape', 'Escape', 27); await sleep(100);
+    await q("document.querySelectorAll('#preview img')[1].click()"); await sleep(150);
+    r.linkedNoViewer = await hidden();
+    const ok = r.closedAtFirst && r.open && r.name === 'Image, full screen' && r.natural === 320 && r.fits && r.zoomIn && r.anchored
+      && r.zoomOut && r.pinch && r.maxClamped && r.minClamped && r.fitBack && r.dragged && r.dblclickFits && r.plusKey && r.zeroKey
+      && r.closedByEscape && r.reopens && r.zoomable[0] === true && r.zoomable[1] === false && r.plainOpens && r.linkedNoViewer;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
 // ---- AC-86: the footer shows the version of the running server
 checks['AC-86'] = async (cdp) => {
   const p = await openPage(cdp, '/?file=README.md');

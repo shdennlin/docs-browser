@@ -144,6 +144,8 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "N
 #fav-list a:hover, #fav-list .fav-folder:hover { background: var(--hover); }
 #fav-list .fav-btn { visibility: visible; }
 .badge { display: inline-block; flex: none; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+#preview img.zoomable { cursor: zoom-in; }
+#diagram-pan img { display: block; max-width: none !important; max-height: none !important; user-select: none; -webkit-user-drag: none; }
 #preview img.media-image { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .tree-empty { padding: 8px 4px; color: var(--muted); }
 

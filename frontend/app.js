@@ -709,6 +709,7 @@
     });
     markDeadLinks();
     addCodeCopy(els.preview);
+    markZoomable();
     await renderMermaid(els.preview, token);
     await waitForImages(els.preview, 3000);
     if (token !== state.token) return;
@@ -825,6 +826,7 @@
       img.alt = path;
       img.src = url + '?v=' + Date.now(); // a file changed on disk shows its new picture
       els.preview.appendChild(img);
+      markZoomable();
     }
   }
 
@@ -2121,20 +2123,19 @@
   // ------------------------------------------------------------ full-screen diagram (PRD 7.4)
   var diagramEl = $('#diagram-view'), diagramStage = $('#diagram-stage'), diagramPan = $('#diagram-pan');
   var dv = { x: 0, y: 0, s: 1, w: 0, h: 0, fit: 1 };
-  var DV_MIN = 0.05, DV_MAX = 20;
+  var dvCap = 4; // fit never scales above this: 4 for a diagram, 1 for a picture
   function dvApply() {
     diagramPan.style.transform = 'translate(' + dv.x + 'px,' + dv.y + 'px) scale(' + dv.s + ')';
     $('#diagram-zoom').textContent = Math.round(dv.s * 100) + '%';
     diagramEl.dataset.scale = String(dv.s);
   }
   function dvZoomAt(factor, cx, cy) {
-    var ns = Math.min(DV_MAX, Math.max(DV_MIN, dv.s * factor));
-    var k = ns / dv.s;
-    dv.x = cx - (cx - dv.x) * k; dv.y = cy - (cy - dv.y) * k; dv.s = ns; dvApply();
+    var v = L.zoomView(dv, factor, cx, cy);
+    dv.x = v.x; dv.y = v.y; dv.s = v.s; dvApply();
   }
   function dvFit() {
     var vw = diagramStage.clientWidth, vh = diagramStage.clientHeight;
-    var s = Math.min(vw * 0.92 / dv.w, vh * 0.92 / dv.h, 4);
+    var s = L.fitScale(vw, vh, dv.w, dv.h, dvCap);
     dv.fit = s; dv.s = s; dv.x = (vw - dv.w * s) / 2; dv.y = (vh - dv.h * s) / 2; dvApply();
   }
   function openDiagram(block) {
@@ -2144,6 +2145,8 @@
     var box = svg.getBoundingClientRect();
     dv.w = (vb && vb.width) || box.width || 800; dv.h = (vb && vb.height) || box.height || 600;
     clear(diagramPan);
+    dvCap = 4;
+    dvLabel('Diagram');
     var copy = svg.cloneNode(true);
     copy.setAttribute('width', dv.w); copy.setAttribute('height', dv.h);
     copy.style.maxWidth = 'none';
@@ -2153,6 +2156,43 @@
     dvFit();
     $('#diagram-close').focus();
   }
+  function dvLabel(kind) {
+    diagramEl.setAttribute('aria-label', kind + ', full screen');
+    $('#diagram-close').setAttribute('aria-label', 'Close ' + kind.toLowerCase());
+  }
+  // Image viewer (PRD 7.4): the same viewer, showing a copy of a picture of the preview at its natural size.
+  function openImage(img) {
+    var w = img.naturalWidth, h = img.naturalHeight;
+    if (!(w > 0 && h > 0)) return; // not loaded, or broken: nothing to show
+    dv.w = w; dv.h = h; dvCap = 1;
+    clear(diagramPan);
+    dvLabel('Image');
+    var copy = document.createElement('img');
+    copy.src = img.currentSrc || img.src; copy.alt = img.alt || '';
+    copy.width = w; copy.height = h; copy.draggable = false;
+    diagramPan.appendChild(copy);
+    lastFocus = document.activeElement;
+    diagramEl.hidden = false;
+    dvFit();
+    $('#diagram-close').focus();
+  }
+  // A picture that opens the viewer gets a zoom-in cursor (CSS, `.zoomable`) and can be focused for Enter.
+  function markZoomable() {
+    Array.prototype.forEach.call(els.preview.querySelectorAll('img'), function (img) {
+      if (!viewable(img)) return;
+      img.classList.add('zoomable'); img.tabIndex = 0;
+      img.setAttribute('title', img.getAttribute('title') || 'Click to zoom');
+    });
+  }
+  function viewable(img) {
+    return img && img.tagName === 'IMG' && !img.closest('a, .badge, .mermaid, #diagram-view') && els.preview.contains(img);
+  }
+  els.preview.addEventListener('click', function (e) {
+    if (e.button === 0 && viewable(e.target)) openImage(e.target);
+  });
+  els.preview.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('zoomable') && viewable(e.target)) openImage(e.target);
+  });
   function closeDiagram() {
     diagramEl.hidden = true; clear(diagramPan);
     if (lastFocus && lastFocus.focus) lastFocus.focus();
