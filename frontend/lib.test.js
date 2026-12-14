@@ -314,3 +314,22 @@ test('ut_45 changed line ranges: runs of changed lines, committed lines skipped'
   assert.equal(L.changedLineRanges(marks, 4, 5), '4–5');
   assert.equal(L.changedLineRanges({ states: 'cuc' }, 1, 3), '2');
 });
+
+// UT-52: a file of a worktree mount keeps its links inside its own worktree; a link that climbs out is plain text.
+test('ut_52 links inside a worktree mount stay in that mount', () => {
+  const f = '@worktrees/feat/docs/a.md';
+  assert.equal(L.resolveRelative(f, './b.md'), '@worktrees/feat/docs/b.md');
+  assert.equal(L.resolveRelative(f, '../README.md'), '@worktrees/feat/README.md');
+  assert.equal(L.resolveRelative(f, '/x.md'), '@worktrees/feat/x.md');
+  assert.equal(L.resolveRelative(f, '../../README.md'), null);
+  assert.equal(L.resolveRelative(f, '../../../x.md'), null);
+  assert.equal(L.resolveRelative('@worktrees/feat/a.md', '../x.md'), null);
+  assert.equal(L.resolveRelative('@worktrees/feat/a.md', '/'), null);
+  // outside a mount nothing changes
+  assert.equal(L.resolveRelative('docs/a.md', '../README.md'), 'README.md');
+  assert.equal(L.resolveRelative('docs/a.md', '../../x.md'), null);
+  assert.equal(L.classifyLink('../../README.md', f, new Set(['README.md'])).kind, 'text');
+  assert.equal(L.classifyLink('../README.md', f, new Set(['@worktrees/feat/README.md'])).kind, 'internal');
+  assert.equal(L.rewriteImageSrc('../../pic.png', f), null);
+  assert.equal(L.rewriteImageSrc('pic.png', f), '/files/' + L.encodePath('@worktrees/feat/docs/pic.png'));
+});

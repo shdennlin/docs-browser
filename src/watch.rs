@@ -60,58 +60,68 @@ pub struct Classified {
 /// Classifies touched paths by looking at the filesystem, not at event kinds (the debouncer has none).
 /// Event paths are real paths: they are mapped to root-relative paths lexically, because a deleted
 /// path cannot be canonicalized, and `tree.aliases` maps them back to every listed path.
+///
+/// With worktree mounts (PRD 7.6, 8.1) a path is tried against every root it lies under; visibility is
+/// checked on the path relative to that root, and the listed path carries the root's prefix.
 pub fn classify(resolver: &Resolver, tree: &TreeState, paths: &HashSet<PathBuf>) -> Classified {
-    let root = resolver.root();
+    let mut roots: Vec<(String, &Resolver)> = vec![(String::new(), resolver)];
+    roots.extend(resolver.mounts().iter().map(|m| (m.prefix(), &m.resolver)));
     let mut changed = BTreeSet::new();
     let mut removed = BTreeSet::new();
     let mut tree_dirty = false;
 
     for abs in paths {
-        let Ok(rel) = abs.strip_prefix(root) else {
-            continue; // outside the root
-        };
-        if !visible(rel, resolver.include_hidden(), resolver.ignored()) {
-            continue;
-        }
-        let rel_s = rel_to_string(rel);
-        if rel_s.is_empty() {
-            tree_dirty = true; // the root itself
-            continue;
-        }
-        match std::fs::metadata(abs) {
-            Ok(meta) if meta.is_dir() => tree_dirty = true,
-            Ok(meta) => {
-                if let Some(listed) = tree.aliases.get(&rel_s) {
-                    changed.extend(listed.iter().cloned());
-                } else if meta.is_file() && is_indexed(rel) {
-                    tree_dirty = true; // a new visible whitelisted file
-                }
+        for (prefix, root_resolver) in &roots {
+            let Ok(rel) = abs.strip_prefix(root_resolver.root()) else {
+                continue; // outside this root
+            };
+            if !visible(rel, root_resolver.include_hidden(), root_resolver.ignored()) {
+                continue;
             }
-            Err(_) => {
-                if let Some(listed) = tree.aliases.get(&rel_s) {
-                    removed.extend(listed.iter().cloned());
-                    tree_dirty = true;
-                } else {
-                    // A removed directory: every indexed file below it is gone. A removed symlink
-                    // has no canonical entry of its own, so listed paths are matched as well
-                    // (exactly, or as a prefix for a link to a directory).
-                    let prefix = format!("{rel_s}/");
-                    let mut gone: Vec<String> = Vec::new();
-                    for (canonical, listed) in &tree.aliases {
-                        if canonical.starts_with(&prefix) {
-                            gone.extend(listed.iter().cloned());
-                        } else {
-                            gone.extend(
-                                listed
-                                    .iter()
-                                    .filter(|l| **l == rel_s || l.starts_with(&prefix))
-                                    .cloned(),
-                            );
-                        }
+            let rel_s = rel_to_string(rel);
+            // The listed key of this path: `docs/a.md`, or `@worktrees/feat/docs/a.md` in a mount (a mount's
+            // own root is `@worktrees/feat`).
+            let key = format!("{prefix}{rel_s}");
+            let key = key.trim_end_matches('/').to_string();
+            if rel_s.is_empty() && prefix.is_empty() {
+                tree_dirty = true; // the served root itself
+                continue;
+            }
+            match std::fs::metadata(abs) {
+                Ok(meta) if meta.is_dir() => tree_dirty = true,
+                Ok(meta) => {
+                    if let Some(listed) = tree.aliases.get(&key) {
+                        changed.extend(listed.iter().cloned());
+                    } else if meta.is_file() && is_indexed(rel) {
+                        tree_dirty = true; // a new visible whitelisted file
                     }
-                    if !gone.is_empty() {
-                        removed.extend(gone);
+                }
+                Err(_) => {
+                    if let Some(listed) = tree.aliases.get(&key) {
+                        removed.extend(listed.iter().cloned());
                         tree_dirty = true;
+                    } else {
+                        // A removed directory (or a removed mount root): every indexed file below it is
+                        // gone. A removed symlink has no canonical entry of its own, so listed paths are
+                        // matched as well (exactly, or as a prefix for a link to a directory).
+                        let below = format!("{key}/");
+                        let mut gone: Vec<String> = Vec::new();
+                        for (canonical, listed) in &tree.aliases {
+                            if canonical.starts_with(&below) {
+                                gone.extend(listed.iter().cloned());
+                            } else {
+                                gone.extend(
+                                    listed
+                                        .iter()
+                                        .filter(|l| **l == key || l.starts_with(&below))
+                                        .cloned(),
+                                );
+                            }
+                        }
+                        if !gone.is_empty() {
+                            removed.extend(gone);
+                            tree_dirty = true;
+                        }
                     }
                 }
             }
@@ -242,9 +252,10 @@ pub fn relevance(event: &Event) -> Relevance {
     }
 }
 
-/// Keeps only paths inside the root that are visible (PRD 7.1).
+/// Keeps only paths that lie inside one of the roots and are visible there (PRD 7.1). The check is made on
+/// the path relative to each root, so a worktree under a hidden folder of another root still counts.
 pub fn visible_paths(
-    root: &Path,
+    roots: &[PathBuf],
     include_hidden: bool,
     ignored: &[String],
     paths: Vec<PathBuf>,
@@ -252,28 +263,31 @@ pub fn visible_paths(
     paths
         .into_iter()
         .filter(|p| {
-            p.strip_prefix(root)
-                .map(|rel| rel.as_os_str().is_empty() || visible(rel, include_hidden, ignored))
-                .unwrap_or(false)
+            roots.iter().any(|root| {
+                p.strip_prefix(root)
+                    .map(|rel| rel.as_os_str().is_empty() || visible(rel, include_hidden, ignored))
+                    .unwrap_or(false)
+            })
         })
         .collect()
 }
 
-/// Starts the recursive watch on the canonical root with `follow_symlinks(false)` (PRD 8.1).
-/// On any error the watcher is dropped entirely, so no half-registered watcher survives.
+/// Starts the recursive watch with `follow_symlinks(false)` on the canonical root, and on each worktree
+/// mount that is not inside a root already watched (PRD 8.1). On any error the watcher is dropped entirely,
+/// so no half-registered watcher survives.
 pub fn start_watcher(
-    root: &Path,
+    roots: &[PathBuf],
     include_hidden: bool,
     ignored: Vec<String>,
     tx: mpsc::UnboundedSender<Batch>,
 ) -> Result<WatcherHandle, String> {
-    let root_owned = root.to_path_buf();
+    let roots_owned = roots.to_vec();
     let handler = move |result: notify::Result<Event>| match result {
         Ok(event) => match relevance(&event) {
             Relevance::Touched => {
                 // The OS still reports events from ignored directories (PRD 8.1); drop them here so a
                 // storm in node_modules or .git never queues anything.
-                let paths = visible_paths(&root_owned, include_hidden, &ignored, event.paths);
+                let paths = visible_paths(&roots_owned, include_hidden, &ignored, event.paths);
                 if !paths.is_empty() {
                     let _ = tx.send(Batch { paths, rescan: false });
                 }
@@ -293,10 +307,28 @@ pub fn start_watcher(
         notify::Config::default().with_follow_symlinks(false),
     )
     .map_err(|e| describe(&e))?;
-    watcher
-        .watch(root, RecursiveMode::Recursive)
-        .map_err(|e| describe(&e))?;
+    for root in watch_roots(roots) {
+        watcher
+            .watch(root, RecursiveMode::Recursive)
+            .map_err(|e| describe(&e))?;
+    }
     Ok(WatcherHandle { _watcher: watcher })
+}
+
+/// The roots that need a watch of their own: one inside another root is covered by that root's recursive
+/// watch (a second registration would only repeat every event).
+pub fn watch_roots(roots: &[PathBuf]) -> Vec<&Path> {
+    let mut out: Vec<&Path> = Vec::new();
+    for (i, root) in roots.iter().enumerate() {
+        let covered = roots
+            .iter()
+            .enumerate()
+            .any(|(j, other)| j != i && root.starts_with(other) && (root != other || j < i));
+        if !covered {
+            out.push(root);
+        }
+    }
+    out
 }
 
 fn describe(e: &notify::Error) -> String {
@@ -396,6 +428,77 @@ mod tests {
         assert_eq!(cls(&[PathBuf::from("/etc/hosts")]), Classified::default());
     }
 
+    /// UT-51: events are mapped to the root they lie under, checked for visibility there, and listed with
+    /// its prefix; a worktree under a hidden folder of the served root still counts.
+    #[test]
+    fn ut_51_events_across_roots() {
+        let main = TestDir::new("ut51main");
+        main.write("README.md", "# main");
+        main.write(".claude/worktrees/hid/x.md", "# hid");
+        main.write(".claude/other.md", "# hidden, in no mount");
+        let feat = TestDir::new("ut51feat");
+        feat.write("docs/a.md", "# a");
+        feat.write("docs/b.md", "# b");
+        feat.write("node_modules/p/i.md", "# n");
+        let resolver = Resolver::new(&main.path, false)
+            .unwrap()
+            .with_mounts(vec![
+                ("hid".to_string(), main.path.join(".claude/worktrees/hid")),
+                ("feat".to_string(), feat.path.clone()),
+            ])
+            .unwrap();
+        let state = AppState::new(resolver, "127.0.0.1:0".parse().unwrap());
+        let tree = state.tree.read().unwrap().clone();
+        let hid_root = state.resolver.mounts()[0].resolver.root().to_path_buf();
+        let feat_root = state.resolver.mounts()[1].resolver.root().to_path_buf();
+        let main_root = state.resolver.root().to_path_buf();
+        let cls = |p: &[PathBuf]| classify(&state.resolver, &tree, &set(p));
+
+        // a change in a mount is a change of its listed path, and only that one
+        let c = cls(&[feat_root.join("docs/a.md")]);
+        assert_eq!(c.changed, vec!["@worktrees/feat/docs/a.md".to_string()]);
+        assert!(c.removed.is_empty() && !c.tree_dirty);
+        // the hidden worktree is visible relative to its own root, and is not reported under `.claude/...`
+        let c = cls(&[hid_root.join("x.md")]);
+        assert_eq!(c.changed, vec!["@worktrees/hid/x.md".to_string()]);
+        assert_eq!(cls(&[main_root.join(".claude/other.md")]), Classified::default());
+        // ignored folders of a mount, and paths outside every root, are dropped
+        assert_eq!(cls(&[feat_root.join("node_modules/p/i.md")]), Classified::default());
+        assert_eq!(cls(&[PathBuf::from("/etc/hosts")]), Classified::default());
+        // a new file in a mount makes the tree dirty
+        feat.write("docs/new.md", "# new");
+        let c = cls(&[feat_root.join("docs/new.md")]);
+        assert!(c.tree_dirty && c.changed.is_empty() && c.removed.is_empty());
+        // a removed file, then the removal of the whole mount folder
+        fs::remove_file(feat_root.join("docs/a.md")).unwrap();
+        let c = cls(&[feat_root.join("docs/a.md")]);
+        assert_eq!(c.removed, vec!["@worktrees/feat/docs/a.md".to_string()]);
+        assert!(c.tree_dirty);
+        fs::remove_dir_all(&feat_root).unwrap();
+        let c = cls(&[feat_root.clone()]);
+        assert!(c.tree_dirty);
+        assert!(c.removed.contains(&"@worktrees/feat/docs/b.md".to_string()), "{:?}", c.removed);
+        assert!(!c.removed.iter().any(|p| !p.starts_with("@worktrees/feat/")), "{:?}", c.removed);
+
+        // the watcher's filter keeps a path that is visible under any root
+        let roots = vec![main_root.clone(), hid_root.clone(), feat_root.clone()];
+        let kept = visible_paths(
+            &roots,
+            false,
+            &[],
+            vec![
+                hid_root.join("x.md"),
+                feat_root.join("docs/b.md"),
+                feat_root.join("node_modules/p/i.md"),
+                main_root.join(".claude/other.md"),
+                PathBuf::from("/elsewhere/x.md"),
+            ],
+        );
+        assert_eq!(kept, set(&[hid_root.join("x.md"), feat_root.join("docs/b.md")]));
+        // one watch covers a mount inside the served root; the other mount needs its own
+        assert_eq!(watch_roots(&roots), vec![main_root.as_path(), feat_root.as_path()]);
+    }
+
     #[test]
     fn ut_12_reads_and_empty_events_do_not_count_as_changes() {
         use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, Flag, ModifyKind, RemoveKind};
@@ -443,10 +546,10 @@ mod tests {
             root.join(".hidden/h.md"),
             PathBuf::from("/elsewhere/x.md"),
         ];
-        let kept = visible_paths(&root, false, &[], paths.clone());
+        let kept = visible_paths(&[root.clone()], false, &[], paths.clone());
         assert_eq!(kept, set(&[root.join("docs/a.md")]));
         // include_hidden opens dot folders, but never the ignore list.
-        let kept = visible_paths(&root, true, &[], paths);
+        let kept = visible_paths(&[root.clone()], true, &[], paths);
         assert_eq!(kept, set(&[root.join("docs/a.md"), root.join(".hidden/h.md")]));
     }
 

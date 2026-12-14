@@ -158,7 +158,7 @@ def flatten(entries, prefix=""):
 
 
 # Unit tests that live in frontend/lib.test.js and run with node, not cargo.
-FRONTEND_UNIT_TESTS = {"UT-28", "UT-31", "UT-32", "UT-37", "UT-40", "UT-42", "UT-45", "UT-46"}
+FRONTEND_UNIT_TESTS = {"UT-28", "UT-31", "UT-32", "UT-37", "UT-40", "UT-42", "UT-45", "UT-46", "UT-52"}
 
 
 def node_unit_test(ctx):
@@ -1025,6 +1025,183 @@ def ac_91(ctx):
     return ok, (f"top drafts={top}; nested drafts={nested}; private={private}; keep={kept}; "
                 f"drafts-old listed={lookalike}; node_modules hidden={builtin_hidden}; "
                 f"slash exit={bad[0]}; empty exit={empty[0]}")
+
+
+# ---------------------------------------------------------------- --all-worktrees (PRD 7.6)
+def _git(cwd, *args):
+    """Runs git in `cwd` with a fixed identity and no global configuration; raises when it fails."""
+    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+    r = subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "-c", "commit.gpgsign=false", *args], capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} in {cwd}: {r.stderr.strip()}")
+    return r
+
+
+def _put(path, text="# x\n"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _worktree_fixture():
+    """Returns (base, main): a repository `main`, its worktrees `wt/feat-x` (outside) and
+    `main/.claude/worktrees/hid` (under a hidden folder), a sub-repository `main/libs/sub` with a worktree
+    `wt/sub-feat`. `wt/feat-x/docs/a.md` holds the word zebra-feat. Fixtures cannot hold `.git`, so it is built here."""
+    base = os.path.realpath(tempfile.mkdtemp(prefix="docs-browser-wt-"))
+    main = f"{base}/main"
+    _put(f"{main}/README.md", "# main\n")
+    _put(f"{main}/docs/a.md", "# main a\n")
+    _git(main, "init", "-q", "-b", "main")
+    _git(main, "add", ".")
+    _git(main, "commit", "-q", "-m", "init")
+    _git(main, "worktree", "add", "-q", "../wt/feat-x", "-b", "feat-x")
+    _git(main, "worktree", "add", "-q", ".claude/worktrees/hid", "-b", "hid")
+    sub = f"{main}/libs/sub"
+    _put(f"{sub}/sub.md", "# sub\n")
+    _git(sub, "init", "-q", "-b", "main")
+    _git(sub, "add", ".")
+    _git(sub, "commit", "-q", "-m", "init")
+    _git(sub, "worktree", "add", "-q", "../../../wt/sub-feat", "-b", "sub-feat")
+    _put(f"{base}/wt/feat-x/docs/a.md", "# a feat zebra-feat\n")
+    return base, main
+
+
+def _port_of(pr):
+    m = re.search(r"http://127\.0\.0\.1:(\d+)", pr.stderr())
+    return int(m.group(1)) if m else 0
+
+
+def _entries(port):
+    body = json.loads(get(port, "/api/tree")[2])
+    return body["entries"] if isinstance(body, dict) else body
+
+
+@ac("AC-128")
+def ac_128(ctx):
+    """--all-worktrees mounts the worktrees of the repository and of its sub-repositories under @worktrees/."""
+    if shutil.which("git") is None:
+        raise Skip("git not found")
+    base, main = _worktree_fixture()
+    try:
+        pr = Proc(ctx, [main, "--port", "0"])
+        try:
+            pr.wait_for_stderr("Serving")
+            port = _port_of(pr)
+            plain_tree = json.dumps(_entries(port))
+            plain_file = get(port, "/files/@worktrees/feat-x/docs/a.md")[0]
+            plain_err = pr.stderr()
+        finally:
+            pr.stop()
+        pr = Proc(ctx, [main, "--port", "0", "--all-worktrees"])
+        try:
+            pr.wait_for_stderr("Worktree sub-feat")
+            port = _port_of(pr)
+            err = pr.stderr()
+            paths = {p for _, _, p in flatten(_entries(port)) if p}
+            names = {n for n, _, _ in flatten(_entries(port))}
+            api = get(port, "/api/file?path=@worktrees/feat-x/docs/a.md")
+            files = get(port, "/files/@worktrees/feat-x/docs/a.md")
+            found = json.loads(get(port, "/api/search?q=zebra-feat")[2])
+        finally:
+            pr.stop()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    lines = err.splitlines()
+    mounts = {m.group(1): m.group(2) for m in (re.match(r"Worktree (\S+): (.*)$", l) for l in lines) if m}
+    want_paths = {"README.md", "libs/sub/sub.md", "@worktrees/feat-x/docs/a.md", "@worktrees/hid/README.md",
+                  "@worktrees/sub-feat/sub.md"}
+    ok_plain = "@worktrees" not in plain_tree and plain_file == 404 and "Worktree " not in plain_err
+    ok_start = lines[:1] and lines[0].startswith("Serving ") and set(mounts) == {"feat-x", "hid", "sub-feat"} \
+        and mounts.get("feat-x") == f"{base}/wt/feat-x" and mounts.get("hid") == f"{main}/.claude/worktrees/hid"
+    ok_tree = want_paths <= paths and ".claude" not in names
+    ok_read = api[0] == 200 and b"zebra-feat" in api[2] and files[0] == 200 and b"zebra-feat" in files[2]
+    ok_search = [r["path"] for r in found["results"]] == ["@worktrees/feat-x/docs/a.md"]
+    return bool(ok_plain and ok_start and ok_tree and ok_read and ok_search), (
+        f"without flag: clean={ok_plain}; mounts={sorted(mounts)} first_line_serving={bool(ok_start)}; "
+        f"listed={ok_tree} (missing {sorted(want_paths - paths)}); read api={api[0]} files={files[0]}; "
+        f"search={[r['path'] for r in found['results']]}")
+
+
+@ac("AC-129")
+def ac_129(ctx):
+    """Mounts do not widen access: reserved name, unknown label, traversal, symlinks, .git, a forged worktree."""
+    if shutil.which("git") is None:
+        raise Skip("git not found")
+    base, main = _worktree_fixture()
+    try:
+        _put(f"{main}/@worktrees/real.md", "# a real folder with the reserved name\n")
+        wtx = f"{base}/wt/feat-x"
+        os.symlink(f"{main}/README.md", f"{wtx}/link-main")
+        os.symlink("/etc", f"{wtx}/link-out")
+        _put(f"{base}/victim/secret.md", "# secret\n")  # no .git: not a worktree
+        _put(f"{main}/.git/worktrees/forged/gitdir", f"{base}/victim/.git\n")
+        pr = Proc(ctx, [main, "--port", "0", "--all-worktrees"])
+        try:
+            pr.wait_for_stderr("Worktree sub-feat")
+            port = _port_of(pr)
+            requests = ["/api/file?path=@worktrees/real.md", "/api/file?path=@worktrees/nolabel/README.md",
+                        "/api/file?path=@worktrees/feat-x/../README.md", "/files/@worktrees/feat-x/../README.md",
+                        "/files/@worktrees/feat-x/.git/config", "/files/@worktrees/feat-x/link-main",
+                        "/files/@worktrees/feat-x/link-out/hosts", "/files/@worktrees/forged/secret.md",
+                        "/api/file?path=@worktrees/victim/secret.md", "/files/@worktrees/feat-x"]
+            statuses = {t: raw_get(port, t)[0] for t in requests}
+            paths = {p for _, _, p in flatten(_entries(port)) if p}
+            err = pr.stderr()
+        finally:
+            pr.stop()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    bad = {t: c for t, c in statuses.items() if c != 404}
+    leaked = sorted(p for p in paths if "real.md" in p or "link-" in p or "forged" in p or "victim" in p)
+    mounts = sorted(m.group(1) for m in (re.match(r"Worktree (\S+):", l) for l in err.splitlines()) if m)
+    ok = not bad and not leaked and mounts == ["feat-x", "hid", "sub-feat"]
+    return ok, f"not 404: {bad}; listed by mistake: {leaked}; mounts={mounts}"
+
+
+@ac("AC-130")
+def ac_130(ctx):
+    """Live reload in a mount: a change, a new file, and a removed worktree."""
+    if shutil.which("git") is None:
+        raise Skip("git not found")
+    base, main = _worktree_fixture()
+    try:
+        pr = Proc(ctx, [main, "--port", "0", "--all-worktrees"])
+        try:
+            pr.wait_for_stderr("Worktree sub-feat")
+            port = _port_of(pr)
+            time.sleep(1.0)
+            sse = SSE(port)
+            sse.lines(0.8)
+            wtx = f"{base}/wt/feat-x"
+            _put(f"{wtx}/docs/a.md", "# a feat changed\n")
+            changed = sse.wait_for(lambda e: e.get("type") == "changed" and e.get("path") == "@worktrees/feat-x/docs/a.md", 6.0)
+            _put(f"{wtx}/docs/new.md", "# new\n")
+            tree_ev = sse.wait_for(lambda e: e.get("type") == "tree", 6.0)
+            listed_new = False
+            for _ in range(20):
+                if "@worktrees/feat-x/docs/new.md" in {p for _, _, p in flatten(_entries(port)) if p}:
+                    listed_new = True
+                    break
+                time.sleep(0.25)
+            _git(main, "worktree", "remove", "--force", "../wt/feat-x")
+            gone = False
+            for _ in range(24):
+                names = {n for n, _, _ in flatten(_entries(port))}
+                if "feat-x" not in names:
+                    gone = True
+                    break
+                time.sleep(0.25)
+            paths = {p for _, _, p in flatten(_entries(port)) if p}
+            sse.close()
+        finally:
+            pr.stop()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    ok = changed is not None and tree_ev is not None and listed_new and gone and "README.md" in paths \
+        and "@worktrees/hid/README.md" in paths
+    return ok, (f"changed_event={changed is not None} tree_event={tree_ev is not None} new_file_listed={listed_new} "
+                f"mount_gone={gone} others_kept={'README.md' in paths and '@worktrees/hid/README.md' in paths}")
 
 
 def _info_and_version(ctx, host):

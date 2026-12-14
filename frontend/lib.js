@@ -137,11 +137,20 @@
     return { path: rest, hash: hash };
   }
 
+  // A file of a worktree mount (`--all-worktrees`, PRD 7.6) is listed as `@worktrees/<label>/path`. Its
+  // links and images belong to that worktree: the base is the two leading components, and a link may not
+  // climb above them.
+  function mountBase(file) {
+    var m = /^@worktrees\/([^\/]+)\//.exec(String(file));
+    return m ? ['@worktrees', m[1]] : [];
+  }
+
   // Resolves `rel` against the directory of `currentFile`. Returns a root-relative listed path,
-  // or null when the target leaves the root or is malformed.
+  // or null when the target leaves the root (or the worktree it is in) or is malformed.
   function resolveRelative(currentFile, rel) {
+    var base = mountBase(currentFile);
     var parts;
-    if (rel.charAt(0) === '/') { parts = []; } else {
+    if (rel.charAt(0) === '/') { parts = base.slice(); } else {
       parts = String(currentFile).split('/');
       parts.pop();
     }
@@ -151,13 +160,13 @@
       if (seg === null) return null;
       if (seg === '' || seg === '.') continue;
       if (seg === '..') {
-        if (parts.length === 0) return null;
+        if (parts.length <= base.length) return null;
         parts.pop();
       } else {
         parts.push(seg);
       }
     }
-    return parts.length ? parts.join('/') : null;
+    return parts.length > base.length ? parts.join('/') : null;
   }
 
   function hasIgnoredSegment(path) {

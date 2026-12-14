@@ -49,6 +49,7 @@
 | v1.4.39 (2026-11-25) | Release 0.3.0: includes v1.4.34 to v1.4.38 (dark Mermaid accents, full-screen Mermaid viewer, version in the footer, file information bar). Security: `GET /api/info` no longer runs `git status`, which executes a repository's configured clean filters; `dirty` is computed with filter-free commands (UT-21). `Cargo.toml` and the README install tag updated ; the Linux container suite passes all 108 rows |
 | v1.4.40 (2026-11-25) | `--open` is the default (`--no-open` turns it off); without `--port`, a busy 4747 moves to the next free port from 4748 to 4766 with a note, an explicit busy port is still an error (9, 9.1; AC-64, AC-88, UT-22); the tests pass `--no-open` |
 | v1.4.41 (2026-11-25) | `dbr <file.md>` serves the nearest enclosing git repository (or the file's folder), opens that file with `?file=`, and prints the root and the URL (9, 9.1; AC-60, AC-89, UT-23, UT-24) |
+| v1.4.86 (2026-12-14) | Opt-in `--all-worktrees`: the git worktrees of the served root's repository (or of the repository around it), of every repository nested in the root (any folder that holds `.git`) and of every repository nested in those worktrees are listed in the tree under the reserved folder `@worktrees/<label>/`; they are found once at startup with `git worktree list --porcelain -z` (7.6, 8.1, 9, 12.2, 12.3; R14, D12; AC-128 to AC-130, UT-47 to UT-52). **Deviation from the first sketch (a `?root=<rootKey>` query on every endpoint):** the root is part of the listed path, as a mount prefix. A query is lost by the relative URLs of HTML and Markdown pages (`style.css` would load from the wrong root), and every worktree has the same relative paths, which would collide in the tree index, the aliases, the events, the allowed data files and the remembered tabs and favorites. The served root keeps the empty prefix, so without the flag nothing changes |
 | v1.4.85 (2026-12-04) | The file path of the open file is shown in a bar under the tab bar, above the preview, so it stays in view while the preview scrolls; the file name is always whole, and the folders shorten from the left when the width is short (`…/guides/api/`); the tooltip is the full path (7.5; AC-127, UT-46) |
 | v1.4.84 (2026-12-02) | Two changed Markdown blocks that follow each other share one bar: the upper block's bar runs down over the gap to the lower one; a committed block between them keeps its gap (7.4; AC-126) |
 | v1.4.83 (2026-12-02) | Edit marks in the Markdown preview also show the changed line numbers in a narrow margin beside each changed block's bar, as runs (`4–5`, `8`); the rendered layout is unchanged (7.4; AC-125, UT-45) |
@@ -205,6 +206,7 @@ The MVP does not provide:
 | R11 | OS watcher limits (inotify watch limit, FSEvents differences) | Live reload silently stops | Detect and tell the user: live reload disabled banner (§8.5) |
 | R12 | Browsers allow about 6 HTTP/1.1 connections per host; each tab holds one SSE stream | Many tabs on one server can stall requests | **Accepted**; server caps SSE streams at 32 (§8.3) |
 | R13 | Dev-use assumption: someone runs it on an untrusted multi-user machine | Other local users can reach the port | Out of target (§1.1); documented |
+| R14 | `--all-worktrees` serves the directories that git metadata names | A `.git/worktrees/*/gitdir` file is data of the repository (an unpacked archive can carry a forged one), so it decides which directories are listed next to the root | Opt-in flag. A worktree is mounted only when its directory exists and holds its own `.git`; every other rule (whitelist, visibility, symlinks, sandbox) applies inside it unchanged (§12.2, §12.3); every mount is printed at startup and counted in the §9.2 warning. **Accepted**: the user asked for it |
 
 ## 5. User Experience
 
@@ -351,6 +353,7 @@ Any other extension, including no extension, returns 404 even if the path is vis
 - Symlinks whose canonical target is inside the root are listed and followed (D10); others are not listed (§12.3).
 - The scanner stops at 50,000 entries and the UI shows a "Tree truncated" banner. Maximum directory depth is 64.
 - The tree and the file index are built in memory and cached (§10.2).
+- With `--all-worktrees`, the listed roots are the served root plus the worktree mounts of §7.6; the entry cap below is shared by all of them.
 
 ### 7.3 File name filter and full-text search
 
@@ -392,6 +395,22 @@ The server searches on demand, with no index. It walks the listed `.md`, `.markd
 - **File path:** under the tab bar, a bar shows the path of the open file (relative to the root), above the preview and outside its scrolling area, so it stays in view. The file name is always whole; when the folders do not fit, they shorten from the left to the longest run of last folders that fits, with `…/` in front (`…/guides/api/`); when even the last folder does not fit, it is cut at its end with an ellipsis, and at the narrowest width the file name is cut the same way. The tooltip is the full path once the server has sent it. The bar is hidden when no file is open (AC-127, UT-46).
 - **Shortcuts** (single keys work when no text field has focus and no dialog is open): `/` focuses the search box of the file list; `Cmd/Ctrl K` opens quick open (a box over the page that lists the file names matching the typed letters, best first; `Enter` opens the selected file in the active tab, `Shift Enter` in a new tab, the arrow keys move the selection, `Escape` closes); `[` and `]` previous and next tab; `Alt W` or `q` close the tab (a pinned tab stays); `j` and `k` scroll down and up by 80 px; `g` and `G` go to the top and the bottom; `o` keeps the outline open or closed; `d` switches light and dark; `c` copies the file name; `?` opens the list of shortcuts (also with the `?` button at the bottom left of the file list and in the settings dialog); `Escape` closes it. `Cmd W` is left to the browser, which does not let a page take it.
 
+### 7.6 Worktree mounts (`--all-worktrees`)
+
+Off by default: without the flag nothing in this section applies, and no `git` command runs for it. With `dbr --all-worktrees`, the git worktrees that belong to the served root are listed in the same tree, so one page shows every checkout.
+
+- **Repositories searched.** A repository is a folder that holds `.git` (a folder, or a file as in a worktree). They are (a) every repository inside the served root, at any depth: the scanner already lists their files as part of the root, and now their worktrees are looked for as well; folders are visited under the rules of §7.1 (hidden, ignored and `node_modules` folders are not entered, symlinks are not followed, depth 64); (b) the repository around the served root, found by walking up to the first `.git` (as in §9.1); (c) the same search inside every mounted worktree, so the worktrees of a sub-repository of a worktree are found too. This repeats until nothing new appears. Each repository is examined once (compared by canonical path); at most 256 are examined.
+- **Worktrees.** For each repository, `git worktree list --porcelain -z` runs (2-second limit, no prompt, no optional locks, as `GET /api/info`, §11). A path is canonicalized before it is compared (`/tmp` and `/private/tmp` are one). A worktree is **skipped** when: it is the repository itself; it is bare or prunable; its folder is missing or is not a folder; it does not hold its own `.git`; or its root is already listed, meaning it is the served root or another mount, or lies inside one of them where it is visible (§7.1). A worktree under a hidden or ignored folder of a root (`.claude/worktrees/x`, `.worktrees/x`) is **not** listed by that root, so it is mounted. When the served root is a subfolder of its repository (`dbr repo/docs`), the mounted root of each worktree is the same subfolder (`<worktree>/docs`), and a worktree without it is skipped. At most 32 mounts; the rest are skipped with a warning.
+- **Mount.** A mounted root is a root in every sense of §12: it has its own canonical path, its own visibility check on the paths relative to it (its own absolute path may contain dot folders), its own scan, and its own symlink rule. Its files are listed and served under `@worktrees/<label>/<path inside the worktree>`. The served root keeps the empty prefix: its paths, `?file=` URLs and the storage of tabs, favorites and folders are the same as without the flag.
+- **Label.** One path component built from the name of the worktree folder: every character other than a letter, a digit, `.`, `_`, `+` or `-` becomes `-`, leading dots are removed, and a label that is empty, is an ignored name (§7.1, `--ignore`) or would be hidden gets the prefix `wt-` (a worktree folder named `build` becomes `wt-build`), and an empty one becomes `worktree`. Labels are given in the order of the mounts' canonical paths, so they do not depend on the order git lists the worktrees in; a label already taken gets `-2`, `-3` and so on. The mounts are then shown and scanned in label order. A label is the same on every start while the set of worktrees is the same, because tabs and favorites store the path.
+- **Reserved name.** With the flag, `@worktrees` as the first component always means the mounts: a file or folder of that name in the served root is neither listed nor served, and `@worktrees/<unknown label>/...` is a 404.
+- **Tree.** `@worktrees` is a folder after the other folders of the root, with one folder per mount. A mount with nothing to list is left out.
+- **Entry cap.** The cap of §7.2 is one count for the served root and all mounts: the served root is scanned first, then the mounts in label order.
+- **Rebuild and failure.** A rebuild scans every root again. A mounted root that cannot be listed (its worktree was removed) drops only its own subtree; the other mounts and the served root keep their entries. Discovery runs **once, at startup**: a worktree added later needs a restart.
+- **Links.** The viewer resolves a relative link or image against the file's own mount (`resolveRelative`, UT-52): `/x.md` means the mount's root, and a `../` that would leave the mount makes the link plain text (D5). An HTML page's own relative URLs are resolved by the browser and may name a file of another mount, as a page can name any file of the served set (R3).
+- **No git, or a failure.** When `git` cannot be run, or a repository's listing fails or times out, that repository adds no worktrees, a `warning:` line names it, and the server serves what it has.
+- **Startup output.** The first line is unchanged (`Serving <root> at <url>`, AC-01); one line follows for each mount: `Worktree <label>: <canonical path>`.
+
 ## 8. Live Reload
 
 The server watches the root and pushes events to the browser.
@@ -402,6 +421,7 @@ The server watches the root and pushes events to the browser.
 - Event paths are mapped to root-relative paths **lexically** (strip the canonical root prefix); `canonicalize` is not used on event paths, because a deleted path cannot be canonicalized.
 - Event paths are **real paths**: with `follow_symlinks(false)` an in-root link target is always reported under its real path (`docs/a.md`, never `link-in/a.md`), so the `aliases` map in §8.2 is mandatory, not an optimisation.
 - Events whose relative path is not visible (§7.1) are dropped. `notify` has no exclude option, so ignored directories are filtered from events but **may still be watched by the OS** (measured on Linux: 208 inotify watches for a tree where only 3 directories are visible). This is accepted for the MVP (a recursive watch also covers directories created later); the watch-limit failure is handled in §8.5. Per-directory non-recursive watches are future work (§14).
+- With `--all-worktrees` (§7.6) one watcher is created and every mounted root is registered on it, except a mount that lies inside a root that is already watched (that recursive watch covers it). An event path belongs to every root whose path is a prefix of it; it is mapped to that root's relative path, checked for visibility **there**, and turned into a listed path by the root's prefix. A mounted root that is removed rebuilds the tree (§7.6).
 
 ### 8.2 State, classification and aliases
 
@@ -467,7 +487,7 @@ dbr [directory]
 
 `directory` defaults to `.`. The command is `dbr`; the project, the package and the repository are still called docs-browser, and there is no `docs-browser` command (AC-109).
 
-Options: `<path>` is a directory (default `.`) or a Markdown/HTML file (see 9.1), `--port <N>` (default 4747, see 9.1), `--host <ADDR>` (default `127.0.0.1`), `--no-open`, `--include-hidden`, `--ignore <NAME>` (repeatable), `--verbose` (alias `-v`), `--help`, `--version`. `--open` is still accepted (hidden) for earlier scripts.
+Options: `<path>` is a directory (default `.`) or a Markdown/HTML file (see 9.1), `--port <N>` (default 4747, see 9.1), `--host <ADDR>` (default `127.0.0.1`), `--no-open`, `--include-hidden`, `--ignore <NAME>` (repeatable), `--all-worktrees` (§7.6), `--verbose` (alias `-v`), `--help`, `--version`. `--open` is still accepted (hidden) for earlier scripts.
 
 ### 9.1 Startup and exit behaviour
 
@@ -482,6 +502,7 @@ Options: `<path>` is a directory (default `.`) or a Markdown/HTML file (see 9.1)
 - No configuration file is read.
 - `--ignore <NAME>` (repeatable) hides every file or folder whose name equals NAME exactly, at any depth, in the tree, `/files/*`, `/api/file` and live reload. It adds to the five built-in names (§7.1) and never removes one. A NAME that is empty, contains `/` or `\`, or is `.` or `..` exits `2`. Unlike the built-in names, matching is case-sensitive.
 - SIGINT or SIGTERM: close SSE streams (§8.3) and exit **0** within 2 s.
+- `--all-worktrees` (§7.6): the worktrees are found before the server starts listening; the line `Worktree <label>: <path>` is printed once for each mount, after the `Serving` line, and `warning:` lines name a repository that could not be listed. The flag changes nothing else about startup, exit codes or the file argument.
 
 ### 9.2 Non-loopback host: warn only (D2)
 
@@ -490,6 +511,8 @@ When `--host` is not a loopback address, print to stderr before serving:
 ```text
 WARNING: binding to <addr> exposes every visible file under <root> to your network.
 ```
+
+With `--all-worktrees` and at least one mount, the line reads `WARNING: binding to <addr> exposes every visible file under <root> and <n> mounted worktree(s) to your network.` and each mounted path is printed as in §9.1.
 
 The server still starts.
 
@@ -734,6 +757,8 @@ Every request that names a file (`/api/file`, `/files/*`, deep-link `?file=`) go
 7. `TARGET` must be a regular file (a directory, FIFO, socket or device is denied), and the extension must pass the whitelist for the endpoint (§7.1) on **both** the listed name and the canonical target. Checking both is deliberate: a link `a.md -> data.json` is refused because of its target, and `a.txt -> docs/api.md` is refused because of its name.
 8. Every denial returns 404 and logs `denied: <reason> <method> <escaped path>` (§9.3).
 
+9. **Mounts (`--all-worktrees`, §7.6).** Before step 3, if the first component of the input is `@worktrees`, the second must be the label of a mount, otherwise the request is denied as not found. Steps 3 to 8 then run with that mount's canonical root as `ROOT` and the rest of the path as the input; visibility (step 6) is checked on the paths relative to the mount root only. `listed_rel` and `canonical_rel` of the result carry the prefix `@worktrees/<label>/`, so every key built from them (tree index, aliases, allowed data files, events, search results) is unique across roots. With no mounts the step does nothing.
+
 Measured in T-0.8 (`docs/spikes/T-0.8.md`): the macOS fixture volume (APFS) is case-insensitive, and `canonicalize` returns the **on-disk spelling** for a case-variant request (`Node_Modules/pkg/index.md` becomes `node_modules/pkg/index.md`, `.GIT/config` becomes `.git/config`), so a case-insensitive visibility check on the canonical path blocks them. On Linux the same inputs fail with NotFound. Visibility comparisons stay case-insensitive on every platform, and both sides of step 5 come from `canonicalize`.
 
 APFS preserves the stored Unicode normalization form and finds a file under either NFC or NFD spelling. Therefore never compare a request string against a `read_dir` name byte-wise; compare canonical paths, or normalize both to NFC for comparison only.
@@ -742,6 +767,7 @@ APFS preserves the stored Unicode normalization form and finds a file under eith
 
 - A symlink whose canonical target is inside the root is allowed: listed, served, followed by the scanner. Change events reach it through `aliases` (§8.2).
 - A symlink whose target is outside the root, dangling, or not visible is not listed, not served and never watched.
+- With `--all-worktrees` the root of a symlink is the mount it is in: a link from a worktree to the served root, to another worktree, or to a file outside, is outside its root, and is not listed, not served and never watched.
 - Cycles are cut by the ancestor rule in §10.3.
 
 ### 12.4 HTML isolation
@@ -851,6 +877,17 @@ site/
 | AC-77 | M3 | §7.4 contents links, outline | Browser `/?file=docs/toc.md` (headings with emoji, `&`, `?` and a duplicate): click each contents link, including `#threat-detection--response` and `#%EF%B8%8F-threat-detection--response` for `🛡️ Threat Detection & Response`; click outline entries 3 to 7; open `/?file=docs/toc.md#-automation-mode` | Every click leaves the heading within 80 px of the top of the panel and sets the `#hash`; the deep link lands on the heading |
 | AC-78 | M3 | §7.4 copy menu | Browser `/?file=docs/subdir/rel.md` with the clipboard stubbed: read the toggle; open it; read the five item labels; click `Copy file name`; then open it and press Escape; open it and click outside; `/?file=docs/flow.html`; `/?file=docs/code.md` | The toggle is hidden without a file and shown with one; the five labels are `Copy file name`, `Copy relative file path`, `Copy relative folder path`, `Copy full path`, `Copy full folder path`; the menu opens; the click copies `rel.md`, closes the menu and shows `✓` on the toggle, which resets after the wait; Escape and an outside click close it; the toggle shows on the HTML page; the toggle is inside the tab bar (`#tabbar`) and does not overlap the outline button; on `docs/code.md` the outline button is also inside the tab bar, within its bounds and above the preview, is the element hit at its own centre and is not `position: fixed`; clicking it opens the list below the bar, inside the window, with at least one entry |
 | AC-108 | M2 | §7.4 allowing a data file | `curl` on a server with the site fixture: `GET /files/docs/table.csv` with no `Origin`, then with `Origin: null`; `GET /api/denied` after each; `POST /api/allow?path=docs/table.csv` with `Origin: null`, then without; `GET /files/docs/table.csv` | `404` and nothing pending; `404` and `docs/table.csv` pending; the allow with `Origin: null` is `403` and the file is still `404`; the plain allow is `204`; then `200` with `text/csv` |
+| AC-130 | M4 | §8.1, §7.6 live reload in a mount | Build the AC-128 fixture; `dbr main --port 0 --all-worktrees`; open `/api/events`; write `wt/feat-x/docs/a.md`; create `wt/feat-x/docs/new.md`; remove the `wt/feat-x` folder (`git worktree remove --force`) | A `changed` event for `@worktrees/feat-x/docs/a.md`; a `tree` event after which `@worktrees/feat-x/docs/new.md` is listed; after the removal a `tree` event, `@worktrees/feat-x` is gone, `README.md` and `@worktrees/hid/README.md` are still listed |
+| AC-129 | M5 | §12.2, §12.3, R14 mounts do not widen access | Build the AC-128 fixture, and add `main/@worktrees/real.md`, `wt/feat-x/link-main -> main/README.md`, `wt/feat-x/link-out -> /etc`, `wt/feat-x/.git`-folder content, a forged `main/.git/worktrees/forged/gitdir` that points at `victim/.git` where `victim/` has `secret.md` and no `.git`; `dbr main --port 0 --all-worktrees`; request `/api/file?path=@worktrees/real.md`, `@worktrees/nolabel/README.md`, `@worktrees/feat-x/../README.md`, `/files/@worktrees/feat-x/.git/config`, `/files/@worktrees/feat-x/link-main`, `/files/@worktrees/feat-x/link-out/hosts`, `/files/@worktrees/forged/secret.md`; read `/api/tree` | Every request is `404`; the tree has no `@worktrees/real.md`, no `link-main`, no `link-out`, no `forged`; only the mounts of AC-128 are printed |
+| AC-128 | M5 | §7.6, §9 `--all-worktrees` | In a temp folder: a repository `main` (committed `README.md` and `docs/a.md`), a worktree `wt/feat-x` (its `docs/a.md` holds the word `zebra-feat`), a worktree `main/.claude/worktrees/hid`, a sub-repository `main/libs/sub` (committed `sub.md`) and its worktree `wt/sub-feat`. Run `dbr main --port 0` and `dbr main --port 0 --all-worktrees`; read stderr, `/api/tree`, `/api/file?path=@worktrees/feat-x/docs/a.md`, `/files/@worktrees/feat-x/docs/a.md`, `/api/search?q=zebra-feat` | Without the flag: no `@worktrees` in the tree, the paths answer `404`, no `Worktree` line. With it: the first stderr line starts with `Serving`, then exactly one `Worktree <label>: <path>` line each for `feat-x`, `hid` and `sub-feat` (none for `main`); the tree lists `README.md`, `libs/sub/sub.md`, `@worktrees/feat-x/docs/a.md`, `@worktrees/hid/README.md`, `@worktrees/sub-feat/sub.md` and no `.claude`; both reads answer `200` with the word `zebra-feat`; the search finds it only at `@worktrees/feat-x/docs/a.md` |
+
+| UT-52 | M5 | §7.6 links inside a mount | `frontend/lib.test.js` (`ut_52`): `resolveRelative` from `@worktrees/feat/docs/a.md`: `./b.md` gives `@worktrees/feat/docs/b.md`, `../README.md` gives `@worktrees/feat/README.md`, `/x.md` gives `@worktrees/feat/x.md`, `../../README.md` and `../../../x.md` give `null`; from `docs/a.md` nothing changes, and `@worktrees` alone is an ordinary folder name there | Links stay in their mount; a link that climbs out is plain text |
+| UT-51 | M5 | §8.1 events across roots | `src/watch.rs` (`ut_51`): with one mount outside the root and one inside a hidden folder of it, `classify` gives the listed path with the mount prefix for a change, a removal and a new file; a path in the hidden folder is dropped for the served root and kept for the mount; a path in an ignored folder of the mount is dropped; `visible_paths` keeps a path under any root and drops the rest | `@worktrees/feat/docs/a.md` changed; `@worktrees/hid/x.md` kept; ignored and outside paths dropped |
+| UT-50 | M5 | §7.6 scan of several roots | `src/tree.rs` (`ut_50`): the tree of a root with two mounts holds the `@worktrees` folder last among the folders, with one folder per mount; `index` and `aliases` keys carry the prefix; a real `@worktrees` folder in the root is not listed; a mount whose folder is removed disappears and the rest stays; the entry cap counts all roots together | Prefixed keys, no collision between a path and the same path in a mount, one shared cap |
+| UT-49 | M5 | §12.2 mounts in the resolver | `src/resolve.rs` (`ut_49`): `@worktrees/feat/docs/a.md` resolves under the mount's root with prefixed `listed_rel` and `canonical_rel`; an unknown label, `@worktrees`, `@worktrees/feat`, `@worktrees/feat/../x`, a symlink to the primary root, a symlink out of the mount and `.git/config` in the mount are all denied; a mount root under a dot folder resolves; a root with no mounts treats `@worktrees` as an ordinary name | Each denial has its reason; the dot-folder mount resolves |
+| UT-48 | M5 | §7.6 discovery | `src/worktrees.rs` (`ut_48`): in a temp repository with real `git`: a worktree outside, one under `.claude/worktrees`, one of a sub-repository, one of a sub-repository inside a worktree are all found; the repository itself, a worktree inside a visible folder of the root, a bare or prunable entry, a path with no `.git` and a forged `gitdir` are not; with the root `repo/docs` each worktree's `docs` is the mount; the result is the same on a second run | Found set and labels as listed; nothing forged |
+| UT-47 | M5 | §7.6 worktree list and labels | `src/worktrees.rs` (`ut_47`): `parse_worktree_list` reads `-z` records (path, `bare`, `prunable`, a path with a line break kept whole); `label_for` gives `feat-x` for `feat x`, `wt-build` for `build`, `wt-private` for an `--ignore private` name, `hidden` for `.hidden`, `worktree` when nothing is left, and `-2` for the second `feat` | Labels as written |
+
 | UT-46 | M5 | §7.5 path bar folder | `frontend/lib.test.js` (`ut_46`): `fitFolder` gives the whole folder when it fits, else the longest run of last folders with `…/` in front; the last folder alone when even that does not fit; a single folder is never shortened; an empty folder gives '' | `docs/a/` when it fits; `…/guides/api/`, then `…/api/` as the width shrinks; '' for a file in the root |
 | UT-45 | M5 | §7.4 changed line ranges | `frontend/lib.test.js` (`ut_45`): states `cccsuccscu` give `4–5`, `8`, `10` for lines 1 to 10; a block with no changed line gives an empty string | The ranges as written; committed lines are skipped |
 | UT-43 | M5 | §11 git output read while git runs | `src/info.rs` (`ut_43`): a list of 2000 ignored names (more than the 64 KiB pipe buffer) is read in full within the time limit |
@@ -942,7 +979,7 @@ site/
 | AC-61 | M5 | §9.1 port busy | Start two instances on port 4100 | Second prints `error: cannot bind 127.0.0.1:4100: ...`; exit `1` |
 | AC-62 | M5 | §9.1 `--port 0` | `dbr tests/fixtures/site --port 0` | Startup line shows a non-zero port that answers `200` |
 | AC-63 | M5 | §9.1 `--open` | macOS: run with `--open`; the runner does this only when `DOCS_BROWSER_SUITE_OPEN=1` is set, because it opens a real tab. Linux container (no desktop): run with `--open` | macOS: the OS accepts the request to open `http://127.0.0.1:<port>/` (no `warning:` on stderr) and the server answers `200`. Linux: stderr contains `warning: could not open a browser for http://127.0.0.1:<port>/` and the server still answers `200` |
-| AC-64 | M5 | §9 help/version | `dbr --help`; `--version` | Exit `0`; help lists `--port` (with `[default: 4747]`), `--host`, `--no-open`, `--include-hidden`, `--verbose` |
+| AC-64 | M5 | §9 help/version | `dbr --help`; `--version` | Exit `0`; help lists `--port` (with `[default: 4747]`), `--host`, `--no-open`, `--include-hidden`, `--all-worktrees`, `--verbose` |
 | AC-65 | M5 | §9.1 zero config | Run AC-01 with `HOME=$(mktemp -d)` and an empty cwd | Passes |
 | AC-66 | M5 | §9.3 logging | Run AC-20's requests with and without `--verbose` | `denied:` lines in both; per-request lines only with `--verbose` |
 | AC-67 | M5 | §3.1 targets | Benchmark (T-5.4) on the §3.1 workload | Measured values recorded in the repository; misses listed |
@@ -1056,6 +1093,7 @@ Case-variant inputs in UT-01 to UT-07 are portable only as "denied": on macOS th
 | §7.4 changed line numbers in Markdown | AC-125, UT-45 |
 | §7.4 joined edit bars | AC-126 |
 | §7.5 file path bar | AC-127, UT-46 |
+| §7.6 worktree mounts, §9 `--all-worktrees`, §8.1 watch, §12.2 and §12.3 mounts | AC-128 to AC-130, UT-47 to UT-52 |
 | §7.5 G and g on a text preview | AC-118 |
 | §7.5 the window follows the scroll | AC-119 |
 | §7.5 q closes the tab | AC-120 |
@@ -1104,6 +1142,7 @@ Case-variant inputs in UT-01 to UT-07 are portable only as "denied": on macOS th
 | D9 | The Origin check stays on in non-loopback mode, as a same-origin comparison with `Host` |
 | D10 | In-root symlinks are followed and listed; the watcher covers them through the root watch, and events are delivered per listed path via `aliases` |
 | D11 | `Origin: null` is accepted for GET and HEAD on `/files/*` only, so HTML previews keep their relative assets in browsers that send it (12.1). Approved by the user after a measurement; the strict same-origin rule stays for `/api/*` and the event stream |
+| D12 | `--all-worktrees` lists worktrees as mounts of the one tree, under `@worktrees/<label>/` (a path prefix, not a query), found once at startup; a link that leaves its mount is plain text (D5); a worktree that git names but that has no `.git` of its own is never mounted. The default stays one root, with no `git` run for it |
 
 ### Open questions
 
@@ -1192,6 +1231,7 @@ A spike task is done when `docs/spikes/<task>.md` exists and answers every quest
 | T-5.1 | Full CLI: flags, exit codes, host warning, `--open`, verbose, log escaping, non-loopback Origin rule | T-4.3 | AC-26c, AC-27, AC-37, AC-60 to AC-66, AC-68, AC-69 |
 | T-5.6 | Default port fallback and `--open` by default with `--no-open` (added on request) | T-5.1 | AC-64, AC-88, UT-22 |
 | T-5.7 | A file argument serves its git repository (or folder) and opens the file (added on request) | T-5.6 | AC-60, AC-89, UT-23, UT-24 |
+| T-5.8 | `--all-worktrees`: discovery, mounts in the resolver, scan, watcher and links (added on request) | T-5.7, T-4.2 | AC-64, AC-128 to AC-130, UT-47 to UT-52 |
 | T-5.2 | README | T-5.1 | `make help` documented; install path stated |
 | T-5.3 | **MVP exit gate:** run the whole §13 suite on macOS **and** on Linux | T-5.1 | Every AC and UT passes on both. A criterion may be waived only by an explicit, dated note in this PRD, approved by its owner |
 | T-5.4 | Benchmark on the §3.1 workload | T-5.1 | AC-67 |

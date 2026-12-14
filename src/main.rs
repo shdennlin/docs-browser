@@ -9,6 +9,7 @@ use docs_browser::entry;
 use docs_browser::resolve::{Endpoint, Resolver};
 use docs_browser::server::{escape_log, router, AppState};
 use docs_browser::watch;
+use docs_browser::worktrees;
 
 /// Not a port that other dev servers like to take (3000, 4000, 5173, 8000, 8080 ...).
 const DEFAULT_PORT: u16 = 4747;
@@ -39,6 +40,10 @@ struct Cli {
     /// Hide every file or folder with this exact name at any depth (repeatable; adds to the built-in list)
     #[arg(long = "ignore", value_name = "NAME", value_parser = parse_ignore_name)]
     ignore: Vec<String>,
+    /// Also list the git worktrees of the repository around the directory, of every repository inside it and
+    /// of the repositories inside those worktrees (found once at startup, shown under @worktrees/)
+    #[arg(long)]
+    all_worktrees: bool,
     /// Log every request to stderr
     #[arg(long, short = 'v')]
     verbose: bool,
@@ -117,6 +122,30 @@ async fn run() -> Result<(), Failure> {
         })?
         .with_ignored(cli.ignore.clone());
     let root = resolver.root().to_path_buf();
+    // `--all-worktrees` (PRD 7.6): the worktrees are found before the server listens. Their lines are
+    // printed after the `Serving` line, which stays the first one.
+    let mut worktree_notes: Vec<String> = Vec::new();
+    let resolver = if cli.all_worktrees {
+        let found = worktrees::discover(&root, cli.include_hidden, &cli.ignore);
+        worktree_notes.extend(found.warnings.iter().map(|w| format!("warning: {}", escape_log(w))));
+        match resolver.clone().with_mounts(found.mounts.clone()) {
+            Ok(with) => {
+                let lines: Vec<String> = found
+                    .mounts
+                    .iter()
+                    .map(|(label, dir)| format!("Worktree {label}: {}", shown(dir)))
+                    .collect();
+                worktree_notes.splice(0..0, lines);
+                with
+            }
+            Err(e) => {
+                worktree_notes.push(format!("warning: --all-worktrees: could not use a worktree: {}", escape_log(&e.to_string())));
+                resolver
+            }
+        }
+    } else {
+        resolver
+    };
     // The file must be servable under the rules of the endpoint the viewer uses for it: `/api/file` for JSON
     // and YAML previews, `/files/*` for the rest (hidden files need --include-hidden).
     let file_rel = match &file_entry {
@@ -149,16 +178,28 @@ async fn run() -> Result<(), Failure> {
     }
 
     if !local.ip().is_loopback() {
-        docs_browser::elog!(
-            "WARNING: binding to {} exposes every visible file under {} to your network.",
-            local.ip(),
-            shown(&root)
-        );
+        let mounted = resolver.mounts().len();
+        if mounted == 0 {
+            docs_browser::elog!(
+                "WARNING: binding to {} exposes every visible file under {} to your network.",
+                local.ip(),
+                shown(&root)
+            );
+        } else {
+            docs_browser::elog!(
+                "WARNING: binding to {} exposes every visible file under {} and {mounted} mounted worktree(s) to your network.",
+                local.ip(),
+                shown(&root)
+            );
+        }
     }
 
     let state = AppState::new(resolver, local);
     state.verbose.store(cli.verbose, std::sync::atomic::Ordering::Relaxed);
     docs_browser::elog!("Serving {} at http://{}", shown(&root), local);
+    for note in &worktree_notes {
+        docs_browser::elog!("{note}");
+    }
     // With a file argument the page opens that file; the URL is printed so it can be used without the browser.
     let url = match &file_rel {
         Some(rel) => entry::file_url(&docs_browser::server::browse_url(local), rel),
@@ -176,7 +217,9 @@ async fn run() -> Result<(), Failure> {
     // Live reload: if the OS watcher cannot start, the server keeps serving (PRD 8.5).
     let include_hidden = state.resolver.include_hidden();
     let ignored = state.resolver.ignored().to_vec();
-    let live = watch::init_live(&state, &root, |r, tx| watch::start_watcher(r, include_hidden, ignored, tx));
+    let mut watched = vec![root.clone()];
+    watched.extend(state.resolver.mounts().iter().map(|m| m.resolver.root().to_path_buf()));
+    let live = watch::init_live(&state, &root, |_, tx| watch::start_watcher(&watched, include_hidden, ignored, tx));
     let _watcher_guard = live.map(|(handle, rx)| {
         let pipeline = Arc::new(watch::Pipeline::new(state.clone()));
         tokio::spawn(watch::run(pipeline.clone(), rx));
