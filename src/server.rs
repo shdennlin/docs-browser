@@ -64,7 +64,8 @@ frame-ancestors 'none'";
 struct Assets;
 
 pub struct AppState {
-    pub resolver: Resolver,
+    /// Swapped when `--all-worktrees` finds or loses a worktree (PRD 7.6); read it with [`AppState::resolver`].
+    resolver: RwLock<Arc<Resolver>>,
     pub tree: RwLock<Arc<TreeState>>,
     /// Live-reload events for `/api/events` (PRD 8.3).
     pub events: broadcast::Sender<LiveEvent>,
@@ -102,7 +103,7 @@ impl AppState {
             None
         };
         Arc::new(AppState {
-            resolver,
+            resolver: RwLock::new(Arc::new(resolver)),
             tree: RwLock::new(Arc::new(tree)),
             events: broadcast::channel(EVENT_CAPACITY).0,
             sse_slots: Arc::new(Semaphore::new(MAX_SSE_STREAMS)),
@@ -113,6 +114,16 @@ impl AppState {
             allowed_data: RwLock::new(HashSet::new()),
             denied_data: RwLock::new(Vec::new()),
         })
+    }
+
+    /// The resolver now in force: a snapshot, so one request sees one set of roots.
+    pub fn resolver(&self) -> Arc<Resolver> {
+        self.resolver.read().expect("resolver lock").clone()
+    }
+
+    /// Replaces the resolver (the set of worktree mounts changed).
+    pub fn set_resolver(&self, resolver: Resolver) {
+        *self.resolver.write().expect("resolver lock") = Arc::new(resolver);
     }
 
     /// Whether the user allowed this data file (canonical relative path).
@@ -221,7 +232,7 @@ async fn api_search(
     let tree = state.tree.read().expect("tree lock").clone();
     let st = state.clone();
     // Reading files blocks, so the scan runs off the async workers.
-    match tokio::task::spawn_blocking(move || crate::search::search(&st.resolver, &tree, &q)).await {
+    match tokio::task::spawn_blocking(move || crate::search::search(&st.resolver(), &tree, &q)).await {
         Ok(response) => Json(response).into_response(),
         Err(e) => {
             crate::elog!("error: search failed: {}", escape_log(&e.to_string()));
@@ -396,7 +407,7 @@ async fn api_version(State(state): State<Arc<AppState>>) -> Response {
         "version": env!("CARGO_PKG_VERSION"),
         // the short commit hash of an untagged build, else null (the footer shows it after the version)
         "build": match env!("DOCS_BROWSER_BUILD_HASH") { "" => serde_json::Value::Null, h => serde_json::Value::from(h) },
-        "rootKey": root_key(state.resolver.root()),
+        "rootKey": root_key(state.resolver().root()),
     }))
     .into_response()
 }
@@ -438,7 +449,7 @@ async fn api_info(
         log_denied("missing-param", &method, &uri.to_string());
         return StatusCode::NOT_FOUND.into_response();
     };
-    let resolved = match state.resolver.resolve(input, crate::resolve::info_endpoint(input)) {
+    let resolved = match state.resolver().resolve(input, crate::resolve::info_endpoint(input)) {
         Ok(r) => r,
         Err(d) => {
             log_denied(d.reason(), &method, &uri.to_string());
@@ -478,7 +489,7 @@ async fn api_marks(
         log_denied("missing-param", &method, &uri.to_string());
         return StatusCode::NOT_FOUND.into_response();
     };
-    let resolved = match state.resolver.resolve(input, Endpoint::ApiText) {
+    let resolved = match state.resolver().resolve(input, Endpoint::ApiText) {
         Ok(r) => r,
         Err(d) => {
             log_denied(d.reason(), &method, &uri.to_string());
@@ -538,7 +549,7 @@ async fn api_file(
     } else {
         Endpoint::ApiFile
     };
-    let resolved = match state.resolver.resolve(input, endpoint) {
+    let resolved = match state.resolver().resolve(input, endpoint) {
         Ok(r) => r,
         Err(d) => {
             log_denied(d.reason(), &method, &uri.to_string());
@@ -588,11 +599,11 @@ async fn files(
         log_denied("bad-path", &method, &uri.to_string());
         return StatusCode::NOT_FOUND.into_response();
     };
-    let resolved = match state.resolver.resolve(&input, Endpoint::Files) {
+    let resolved = match state.resolver().resolve(&input, Endpoint::Files) {
         Ok(r) => r,
         Err(Denied::NotWhitelisted) if crate::resolve::has_extension(std::path::Path::new(&input), crate::resolve::PREVIEW_TEXT_EXTENSIONS) => {
             // A data file: served only if the user allowed it; otherwise the viewer is told to ask.
-            match state.resolver.resolve(&input, Endpoint::Data) {
+            match state.resolver().resolve(&input, Endpoint::Data) {
                 Ok(r) if state.is_data_allowed(&r.canonical_rel) => r,
                 Ok(r) => {
                     if from_sandboxed_page(&headers) {

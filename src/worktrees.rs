@@ -7,7 +7,7 @@
 //! `git worktree list` reads data that the repository itself holds (`.git/worktrees/*/gitdir`), so a
 //! path is mounted only when it is a real folder with a `.git` of its own (PRD R14).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -93,6 +93,9 @@ pub fn label_for(folder: &str, taken: &HashSet<String>, ignored: &[String]) -> S
 pub struct Discovery {
     pub mounts: Vec<(String, PathBuf)>,
     pub warnings: Vec<String>,
+    /// The common git folder (`.git`) of every repository that was listed. Its `worktrees` folder changes
+    /// when a worktree is added or removed, which is what the watcher looks at (PRD 7.6).
+    pub git_dirs: Vec<PathBuf>,
 }
 
 /// Every folder at or below `root` that holds `.git`, under the visibility rules of PRD 7.1: hidden,
@@ -156,18 +159,27 @@ fn list_worktrees(repo: &Path) -> Option<Vec<WorktreeEntry>> {
     Some(parse_worktree_list(&out))
 }
 
-/// Finds the worktrees to mount next to `root` (a canonical path). Discovery runs once; it never fails: a
-/// repository that cannot be listed adds a warning and no worktrees.
-pub fn discover(root: &Path, include_hidden: bool, ignored: &[String]) -> Discovery {
-    discover_with(root, include_hidden, ignored, &list_worktrees)
+/// The common git folder of `repo` (the `.git` folder that holds `worktrees/`), canonical.
+fn common_git_dir(repo: &Path) -> Option<PathBuf> {
+    let out = git_raw(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"], 4096)?;
+    fs::canonicalize(out.trim()).ok()
 }
 
-/// [`discover`] with the listing of one repository replaced, for tests.
+/// Finds the worktrees to mount next to `root` (a canonical path). A repository that cannot be listed adds
+/// a warning and no worktrees. `keep` holds the labels of mounts that already exist, by mounted path: such a
+/// mount keeps its label, so a worktree added later never renames one that tabs and favorites refer to.
+pub fn discover(root: &Path, include_hidden: bool, ignored: &[String], keep: &HashMap<PathBuf, String>) -> Discovery {
+    discover_with(root, include_hidden, ignored, keep, &list_worktrees, &common_git_dir)
+}
+
+/// [`discover`] with the two git questions replaced, for tests.
 pub fn discover_with(
     root: &Path,
     include_hidden: bool,
     ignored: &[String],
+    keep: &HashMap<PathBuf, String>,
     list: &dyn Fn(&Path) -> Option<Vec<WorktreeEntry>>,
+    common: &dyn Fn(&Path) -> Option<PathBuf>,
 ) -> Discovery {
     let mut out = Discovery::default();
     // (worktree folder, mounted root): the folder gives the label, the root is what is served.
@@ -197,6 +209,11 @@ pub fn discover_with(
                 continue;
             }
             examined += 1;
+            if let Some(dir) = common(&repo) {
+                if !out.git_dirs.contains(&dir) {
+                    out.git_dirs.push(dir);
+                }
+            }
             let Some(entries) = list(&repo) else {
                 out.warnings.push(format!(
                     "could not list the worktrees of {} (git is missing, too old, slow, or this is not a repository)",
@@ -236,14 +253,30 @@ pub fn discover_with(
 
     found.sort_by(|a, b| a.1.cmp(&b.1));
     let mut taken: HashSet<String> = HashSet::new();
+    // Existing mounts keep their label; the others get theirs in path order.
+    let mut labelled: Vec<(Option<String>, PathBuf, PathBuf)> = Vec::new();
     for (folder, mounted) in found {
-        let name = folder.file_name().and_then(|n| n.to_str()).map(str::to_owned).unwrap_or_else(|| rel_to_string(&folder));
-        let label = label_for(&name, &taken, ignored);
-        taken.insert(label.clone());
+        let kept = keep.get(&mounted).filter(|l| !taken.contains(*l)).cloned();
+        if let Some(label) = &kept {
+            taken.insert(label.clone());
+        }
+        labelled.push((kept, folder, mounted));
+    }
+    for (kept, folder, mounted) in labelled {
+        let label = match kept {
+            Some(label) => label,
+            None => {
+                let name = folder.file_name().and_then(|n| n.to_str()).map(str::to_owned).unwrap_or_else(|| rel_to_string(&folder));
+                let label = label_for(&name, &taken, ignored);
+                taken.insert(label.clone());
+                label
+            }
+        };
         out.mounts.push((label, mounted));
     }
     // Labels were given in path order, so they do not depend on the order git lists the worktrees in; the
     // mounts are shown and scanned in label order (PRD 7.6).
+    out.git_dirs.sort();
     out.mounts.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
     out
 }
@@ -331,7 +364,7 @@ mod tests {
         base.write("main/.git/worktrees/forged/gitdir", &format!("{}\n", base.path.join("victim/.git").display()));
 
         let root = fs::canonicalize(&main).unwrap();
-        let first = discover(&root, false, &[]);
+        let first = discover(&root, false, &[], &HashMap::new());
         let canon = |rel: &str| fs::canonicalize(base.path.join(rel)).unwrap().to_str().unwrap().to_string();
         let expected = vec![
             ("inner-feat".to_string(), canon("wt/inner-feat")),
@@ -342,22 +375,22 @@ mod tests {
         let mut want = expected.clone();
         want.sort_by(|a, b| a.0.cmp(&b.0)); // label order
         assert_eq!(mounts_of(&first), want, "warnings: {:?}", first.warnings);
-        assert_eq!(discover(&root, false, &[]), first, "the same on a second run");
+        assert_eq!(discover(&root, false, &[], &HashMap::new()), first, "the same on a second run");
 
         // with --include-hidden the hidden worktree is part of the root already
-        let shown = discover(&root, true, &[]);
+        let shown = discover(&root, true, &[], &HashMap::new());
         assert!(!shown.mounts.iter().any(|(l, _)| l == "hid"), "{:?}", shown.mounts);
 
         // a served subfolder mounts the same subfolder of each worktree that has it
         let docs = fs::canonicalize(main.join("docs")).unwrap();
-        let from_docs = discover(&docs, false, &[]);
+        let from_docs = discover(&docs, false, &[], &HashMap::new());
         let labels: Vec<_> = from_docs.mounts.iter().map(|(l, _)| l.as_str()).collect();
         assert!(labels.contains(&"feat-x") && labels.contains(&"hid") && labels.contains(&"inner-wt"), "{labels:?}");
         let feat = from_docs.mounts.iter().find(|(l, _)| l == "feat-x").unwrap();
         assert_eq!(feat.1, PathBuf::from(canon("wt/feat x/docs")));
 
         // a root that is itself a worktree finds the main checkout and the others
-        let from_wt = discover(&fs::canonicalize(base.path.join("wt/feat x")).unwrap(), false, &[]);
+        let from_wt = discover(&fs::canonicalize(base.path.join("wt/feat x")).unwrap(), false, &[], &HashMap::new());
         assert!(from_wt.mounts.iter().any(|(_, p)| *p == PathBuf::from(canon("main"))), "{:?}", from_wt.mounts);
     }
 
@@ -367,7 +400,7 @@ mod tests {
         let base = TestDir::new("ut48caps");
         base.mkdir("r/.git");
         let root = fs::canonicalize(base.path.join("r")).unwrap();
-        let failing = discover_with(&root, false, &[], &|_| None);
+        let failing = discover_with(&root, false, &[], &HashMap::new(), &|_| None, &|_| None);
         assert!(failing.mounts.is_empty() && failing.warnings.len() == 1, "{failing:?}");
 
         // 40 fake worktrees that each hold a `.git`
@@ -377,7 +410,7 @@ mod tests {
         let all: Vec<WorktreeEntry> = (0..40)
             .map(|i| WorktreeEntry { path: base.path.join(format!("w/wt{i:02}")), bare: false, prunable: false })
             .collect();
-        let capped = discover_with(&root, false, &[], &|_| Some(all.clone()));
+        let capped = discover_with(&root, false, &[], &HashMap::new(), &|_| Some(all.clone()), &|_| None);
         assert_eq!(capped.mounts.len(), MAX_MOUNTS);
         assert_eq!(capped.warnings.len(), 1, "{:?}", capped.warnings);
     }
@@ -398,7 +431,7 @@ mod tests {
             WorktreeEntry { path: base.path.join("wt"), bare: false, prunable: false },
             WorktreeEntry { path: base.path.join("ok"), bare: false, prunable: false },
         ];
-        let got = discover_with(&root, false, &[], &|_| Some(entries.clone()));
+        let got = discover_with(&root, false, &[], &HashMap::new(), &|_| Some(entries.clone()), &|_| None);
         let labels: Vec<_> = got.mounts.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(labels, vec!["ok"], "{got:?}");
     }

@@ -60,8 +60,9 @@ dbr [OPTIONS] [DIRECTORY]
   JSON and YAML are shown as highlighted text; CSV is shown as a read-only table with column letters and a rainbow tint per column. A page can also load the CSS, JavaScript, images and fonts next to it.
 - `--all-worktrees` finds the git worktrees that belong to the folder (the repository around it, every repository
   inside it, and the repositories inside those worktrees) with `git worktree list`, and lists each one in the same
-  tree under `@worktrees/<name>/`. One `Worktree <name>: <path>` line is printed for each at startup. A worktree added
-  later needs a restart; one that is removed disappears from the tree. A worktree is listed only when its folder holds
+  tree under `@worktrees/<name>/`. One `Worktree <name>: <path>` line is printed for each at startup. A worktree added or removed later
+  (`git worktree add`, `remove`, or a folder deleted by hand) is found without a restart: the tree updates and a
+  `Worktree` line is printed. A worktree is listed only when its folder holds
   its own `.git`, and the name `@worktrees` is reserved while the flag is on. Everything else (the whitelist, hidden
   files, symlinks that leave a worktree) works inside each worktree as it does for the folder itself.
 - `/?file=docs/architecture.md#section` opens a file directly; the address bar always shows the current file.

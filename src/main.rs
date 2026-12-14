@@ -125,8 +125,10 @@ async fn run() -> Result<(), Failure> {
     // `--all-worktrees` (PRD 7.6): the worktrees are found before the server listens. Their lines are
     // printed after the `Serving` line, which stays the first one.
     let mut worktree_notes: Vec<String> = Vec::new();
+    let mut git_dirs: Vec<std::path::PathBuf> = Vec::new();
     let resolver = if cli.all_worktrees {
-        let found = worktrees::discover(&root, cli.include_hidden, &cli.ignore);
+        let found = worktrees::discover(&root, cli.include_hidden, &cli.ignore, &Default::default());
+        git_dirs = found.git_dirs.clone();
         worktree_notes.extend(found.warnings.iter().map(|w| format!("warning: {}", escape_log(w))));
         match resolver.clone().with_mounts(found.mounts.clone()) {
             Ok(with) => {
@@ -215,18 +217,23 @@ async fn run() -> Result<(), Failure> {
     }
 
     // Live reload: if the OS watcher cannot start, the server keeps serving (PRD 8.5).
-    let include_hidden = state.resolver.include_hidden();
-    let ignored = state.resolver.ignored().to_vec();
+    let include_hidden = state.resolver().include_hidden();
+    let ignored = state.resolver().ignored().to_vec();
     let mut watched = vec![root.clone()];
-    watched.extend(state.resolver.mounts().iter().map(|m| m.resolver.root().to_path_buf()));
-    let live = watch::init_live(&state, &root, |_, tx| watch::start_watcher(&watched, include_hidden, ignored, tx));
+    watched.extend(state.resolver().mounts().iter().map(|m| m.resolver.root().to_path_buf()));
+    let live = watch::init_live(&state, &root, |_, tx| watch::start_watcher(&watched, &git_dirs, include_hidden, ignored.clone(), tx));
     let _watcher_guard = live.map(|(handle, rx)| {
-        let pipeline = Arc::new(watch::Pipeline::new(state.clone()));
+        let mut pipeline = watch::Pipeline::new(state.clone());
+        // With `--all-worktrees` a change in a repository's `worktrees` folder finds the worktrees again (PRD 7.6).
+        if cli.all_worktrees {
+            pipeline = pipeline.with_refresher(Arc::new(watch::Refresher::new(handle.clone(), include_hidden, ignored.clone())));
+        }
+        let pipeline = Arc::new(pipeline);
         tokio::spawn(watch::run(pipeline.clone(), rx));
         // The first scan ran before the OS watch existed. Anything that changed in between would never
         // be reported, so scan once more now that changes are being watched.
         tokio::task::spawn_blocking(move || {
-            pipeline.process(watch::Batch { paths: Default::default(), rescan: true })
+            pipeline.process(watch::Batch { rescan: true, rediscover: cli.all_worktrees, ..Default::default() })
         });
         handle
     });

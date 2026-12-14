@@ -209,6 +209,11 @@ impl Resolver {
         Ok(self)
     }
 
+    /// The same resolver with no mounts.
+    pub fn without_mounts(&self) -> Self {
+        Resolver { mounts: Vec::new(), ..self.clone() }
+    }
+
     pub fn mounts(&self) -> &[Mount] {
         &self.mounts
     }

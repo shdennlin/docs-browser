@@ -1204,6 +1204,86 @@ def ac_130(ctx):
                 f"mount_gone={gone} others_kept={'README.md' in paths and '@worktrees/hid/README.md' in paths}")
 
 
+def _wait_until(predicate, timeout):
+    """Polls `predicate` every 0.25 s; true as soon as it holds."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if predicate():
+            return True
+        time.sleep(0.25)
+    return predicate()
+
+
+def _listed(port):
+    return {p for _, _, p in flatten(_entries(port)) if p}
+
+
+@ac("AC-131")
+def ac_131(ctx):
+    """New and deleted worktrees are found without a restart (a repository inside the root)."""
+    if shutil.which("git") is None:
+        raise Skip("git not found")
+    base, main = _worktree_fixture()
+    try:
+        pr = Proc(ctx, [main, "--port", "0", "--all-worktrees"])
+        try:
+            pr.wait_for_stderr("Worktree sub-feat")
+            port = _port_of(pr)
+            time.sleep(1.0)
+            sse = SSE(port)
+            sse.lines(0.8)
+            _git(main, "worktree", "add", "-q", "../wt/late", "-b", "late")
+            added = _wait_until(lambda: "@worktrees/late/README.md" in _listed(port), 8.0)
+            said = pr.wait_for_stderr("Worktree late:", 2.0)
+            _put(f"{base}/wt/late/README.md", "# late, changed\n")
+            changed = sse.wait_for(lambda e: e.get("type") == "changed" and e.get("path") == "@worktrees/late/README.md", 6.0)
+            _git(main, "worktree", "remove", "--force", "../wt/late")
+            removed = _wait_until(lambda: not any(p.startswith("@worktrees/late/") for p in _listed(port)), 8.0)
+            shutil.rmtree(f"{main}/.claude/worktrees/hid")  # deleted by hand, git still lists it
+            by_hand = _wait_until(lambda: not any(p.startswith("@worktrees/hid/") for p in _listed(port)), 8.0)
+            kept = "@worktrees/feat-x/docs/a.md" in _listed(port) and "README.md" in _listed(port)
+            sse.close()
+        finally:
+            pr.stop()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    ok = added and said and changed is not None and removed and by_hand and kept
+    return bool(ok), (f"added={added} startup_line={said} change_in_new_worktree={changed is not None} "
+                      f"removed_with_git={removed} deleted_by_hand={by_hand} others_kept={kept}")
+
+
+@ac("AC-132")
+def ac_132(ctx):
+    """New and deleted worktrees are found when git's own folder is outside every served root (a bare repository)."""
+    if shutil.which("git") is None:
+        raise Skip("git not found")
+    base = os.path.realpath(tempfile.mkdtemp(prefix="docs-browser-bare-"))
+    try:
+        _put(f"{base}/src/README.md", "# src\n")
+        _git(f"{base}/src", "init", "-q", "-b", "main")
+        _git(f"{base}/src", "add", ".")
+        _git(f"{base}/src", "commit", "-q", "-m", "init")
+        _git(base, "clone", "-q", "--bare", "src", "bare.git")
+        _git(f"{base}/bare.git", "worktree", "add", "-q", "../wt/one", "main")
+        _git(f"{base}/bare.git", "worktree", "add", "-q", "../wt/two", "-b", "two")
+        pr = Proc(ctx, [f"{base}/wt/one", "--port", "0", "--all-worktrees"])
+        try:
+            pr.wait_for_stderr("Worktree two")
+            port = _port_of(pr)
+            time.sleep(1.0)
+            start = "@worktrees/two/README.md" in _listed(port)
+            _git(f"{base}/bare.git", "worktree", "add", "-q", "../wt/three", "-b", "three")
+            added = _wait_until(lambda: "@worktrees/three/README.md" in _listed(port), 8.0)
+            _git(f"{base}/bare.git", "worktree", "remove", "--force", "../wt/two")
+            removed = _wait_until(lambda: not any(p.startswith("@worktrees/two/") for p in _listed(port)), 8.0)
+            kept = "README.md" in _listed(port) and "@worktrees/three/README.md" in _listed(port)
+        finally:
+            pr.stop()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    return bool(start and added and removed and kept), f"at start={start} added={added} removed={removed} others_kept={kept}"
+
+
 def _info_and_version(ctx, host):
     """Starts the server on `host` (None: loopback) and returns the /api/info and /api/version bodies."""
     args = [FIXTURE_SITE, "--port", "0"] + (["--host", host] if host else [])
