@@ -18,6 +18,7 @@ pub mod search;
 pub mod server;
 pub mod tree;
 pub mod watch;
+pub mod worktrees;
 
 #[cfg(test)]
 pub mod testutil;

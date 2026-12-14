@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::resolve::{
-    has_extension, is_indexed, rel_to_string, visible, Resolver, LISTED_EXTENSIONS,
+    has_extension, is_indexed, rel_to_string, visible, Resolver, LISTED_EXTENSIONS, MOUNT_DIR,
 };
 
 /// Entry cap of PRD 7.2.
@@ -72,11 +72,69 @@ pub fn try_scan(resolver: &Resolver) -> std::io::Result<TreeState> {
 }
 
 pub fn scan_with_limits(resolver: &Resolver, max_entries: usize, max_depth: usize) -> TreeState {
+    let (mut state, mut used) = scan_root(resolver, max_entries, max_depth, 0);
+    if !resolver.has_mounts() {
+        return state;
+    }
+    // Worktree mounts (PRD 7.6): each is scanned as a root of its own, then listed under `@worktrees/<label>/`.
+    // One entry count is shared by all roots; a mount that cannot be listed is simply empty.
+    let mut folders: Vec<TreeEntry> = Vec::new();
+    for mount in resolver.mounts() {
+        if state.truncated {
+            break;
+        }
+        let (scanned, after) = scan_root(&mount.resolver, max_entries, max_depth, used);
+        used = after;
+        state.truncated |= scanned.truncated;
+        let prefix = mount.prefix();
+        for (listed, info) in scanned.index {
+            let canonical_rel = format!("{prefix}{}", info.canonical_rel);
+            state.index.insert(format!("{prefix}{listed}"), FileInfo { canonical_rel });
+        }
+        for (canonical, listed) in scanned.aliases {
+            let listed = listed.into_iter().map(|l| format!("{prefix}{l}")).collect();
+            state.aliases.insert(format!("{prefix}{canonical}"), listed);
+        }
+        if !scanned.entries.is_empty() {
+            folders.push(TreeEntry {
+                name: mount.label.clone(),
+                kind: EntryKind::Directory,
+                path: None,
+                children: prefixed(scanned.entries, &prefix),
+                ignored: false,
+            });
+        }
+    }
+    if !folders.is_empty() {
+        let at = state.entries.iter().rposition(|e| e.kind == EntryKind::Directory).map_or(0, |i| i + 1);
+        state.entries.insert(
+            at,
+            TreeEntry { name: MOUNT_DIR.to_string(), kind: EntryKind::Directory, path: None, children: folders, ignored: false },
+        );
+    }
+    state
+}
+
+/// The entries with `prefix` in front of every file path.
+fn prefixed(entries: Vec<TreeEntry>, prefix: &str) -> Vec<TreeEntry> {
+    entries
+        .into_iter()
+        .map(|mut e| {
+            e.path = e.path.map(|p| format!("{prefix}{p}"));
+            e.children = prefixed(e.children, prefix);
+            e
+        })
+        .collect()
+}
+
+/// Scans one root; `used` entries are already counted against `max_entries`. Returns the tree and the
+/// count after this root.
+fn scan_root(resolver: &Resolver, max_entries: usize, max_depth: usize, used: usize) -> (TreeState, usize) {
     let mut scanner = Scanner {
         resolver,
         max_entries,
         max_depth,
-        count: 0,
+        count: used,
         truncated: false,
         index: HashMap::new(),
         aliases: HashMap::new(),
@@ -85,12 +143,13 @@ pub fn scan_with_limits(resolver: &Resolver, max_entries: usize, max_depth: usiz
     let scope = GitScope { prefix: String::new(), ignored: Rc::new(crate::info::ignored_paths(&root)) };
     let mut chain = vec![root.clone()];
     let entries = scanner.scan_dir(&root, "", &root, &mut chain, 0, false, &scope);
-    TreeState {
+    let state = TreeState {
         entries,
         index: scanner.index,
         aliases: scanner.aliases,
         truncated: scanner.truncated,
-    }
+    };
+    (state, scanner.count)
 }
 
 struct Scanner<'a> {
@@ -168,6 +227,10 @@ impl Scanner<'_> {
                 format!("{listed_prefix}/{name}")
             };
             if !visible(Path::new(&listed), include_hidden, ignored) {
+                continue;
+            }
+            // With worktree mounts the first component `@worktrees` belongs to them (PRD 7.6).
+            if listed_prefix.is_empty() && self.resolver.has_mounts() && name.eq_ignore_ascii_case(MOUNT_DIR) {
                 continue;
             }
             let git_ignored = in_ignored || scope.ignores(&listed);
@@ -461,5 +524,57 @@ mod tests {
         assert_eq!(mark("tracked.md"), Some(false));
         assert_eq!(mark("new.md"), Some(false));
         assert_eq!(mark("a.md"), Some(false));
+    }
+
+    /// UT-50: several roots in one tree: prefixed keys, the reserved folder, a vanished mount, one cap.
+    #[test]
+    fn ut_50_scan_of_several_roots() {
+        let main = TestDir::new("ut50main");
+        main.write("README.md", "# main");
+        main.write("docs/a.md", "# main a");
+        main.write("@worktrees/real.md", "# a real folder with the reserved name");
+        let one = TestDir::new("ut50one");
+        one.write("README.md", "# one");
+        one.write("docs/a.md", "# one a");
+        let two = TestDir::new("ut50two");
+        two.write("x.md", "# two x");
+        let resolver = || {
+            Resolver::new(&main.path, false)
+                .unwrap()
+                .with_mounts(vec![("feat".to_string(), one.path.clone()), ("two".to_string(), two.path.clone())])
+                .unwrap()
+        };
+        let tree = scan(&resolver());
+
+        // `@worktrees` follows the other folders and comes before the files
+        assert_eq!(names(&tree.entries), vec!["docs", "@worktrees", "README.md"]);
+        let mounts = tree.entries.iter().find(|e| e.name == "@worktrees").unwrap();
+        assert_eq!(names(&mounts.children), vec!["feat", "two"]);
+        for path in ["docs/a.md", "README.md", "@worktrees/feat/docs/a.md", "@worktrees/feat/README.md", "@worktrees/two/x.md"] {
+            assert!(find(&tree.entries, path).is_some(), "{path} is listed");
+            assert!(tree.index.contains_key(path), "{path} is indexed");
+        }
+        // the same relative path in two roots does not collide, and aliases are keyed the same way
+        assert_eq!(tree.index["docs/a.md"].canonical_rel, "docs/a.md");
+        assert_eq!(tree.index["@worktrees/feat/docs/a.md"].canonical_rel, "@worktrees/feat/docs/a.md");
+        assert_eq!(tree.aliases["@worktrees/feat/docs/a.md"], vec!["@worktrees/feat/docs/a.md".to_string()]);
+        // the reserved name: the real file is not listed
+        assert!(find(&tree.entries, "@worktrees/real.md").is_none() && !tree.index.contains_key("@worktrees/real.md"));
+        assert!(!tree.truncated);
+
+        // a mount whose folder vanished after startup drops its own subtree only: same resolver, scanned again
+        let live = resolver();
+        assert!(scan(&live).index.contains_key("@worktrees/two/x.md"));
+        fs::remove_dir_all(&two.path).unwrap();
+        let tree = scan(&live);
+        let mounts = tree.entries.iter().find(|e| e.name == "@worktrees").unwrap();
+        assert_eq!(names(&mounts.children), vec!["feat"]);
+        assert!(find(&tree.entries, "README.md").is_some() && !tree.index.contains_key("@worktrees/two/x.md"));
+        assert!(try_scan(&live).is_ok(), "a vanished mount does not fail the rebuild");
+
+        // one cap for all roots: 3 entries in the served root, then the first mount runs it over
+        let capped = scan_with_limits(&live, 5, 64);
+        assert!(capped.truncated);
+        assert!(capped.index.len() <= 5, "{}", capped.index.len());
     }
 }

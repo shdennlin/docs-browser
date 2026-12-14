@@ -7,6 +7,10 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+/// First path component of every listed path that belongs to a worktree mount (PRD 7.6). With mounts it is
+/// reserved: it never names a file of the served root.
+pub const MOUNT_DIR: &str = "@worktrees";
+
 /// Folder names that are never visible, compared case-insensitively (PRD 7.1).
 pub const IGNORED_NAMES: [&str; 5] = [".git", "node_modules", "dist", "build", ".cache"];
 
@@ -105,6 +109,22 @@ pub struct Resolved {
     pub listed_rel: String,
 }
 
+/// A worktree listed next to the served root (PRD 7.6): its own root with its own rules, reached through
+/// the listed prefix `@worktrees/<label>/`.
+#[derive(Debug, Clone)]
+pub struct Mount {
+    pub label: String,
+    /// A resolver of its own; it has no mounts.
+    pub resolver: Resolver,
+}
+
+impl Mount {
+    /// The listed prefix of this mount, with the trailing slash.
+    pub fn prefix(&self) -> String {
+        format!("{MOUNT_DIR}/{}/", self.label)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Resolver {
     root: PathBuf,
@@ -112,6 +132,8 @@ pub struct Resolver {
     /// Extra names from `--ignore`, matched exactly against any path component. Added to
     /// `IGNORED_NAMES`; never removes anything from it.
     ignored: Vec<String>,
+    /// Worktree mounts (`--all-worktrees`, PRD 7.6); empty by default.
+    mounts: Vec<Mount>,
 }
 
 /// Lower-cased extension of `path`, if it has a UTF-8 one.
@@ -170,7 +192,34 @@ impl Resolver {
             root,
             include_hidden,
             ignored: Vec::new(),
+            mounts: Vec::new(),
         })
+    }
+
+    /// Adds worktree mounts: `(label, directory)` pairs. Each directory becomes a root of its own with the
+    /// same hidden and `--ignore` rules; call it after `with_ignored`. A directory that cannot be used as a
+    /// root is an error.
+    pub fn with_mounts(mut self, mounts: Vec<(String, PathBuf)>) -> io::Result<Self> {
+        let mut out = Vec::new();
+        for (label, dir) in mounts {
+            let resolver = Resolver::new(&dir, self.include_hidden)?.with_ignored(self.ignored.clone());
+            out.push(Mount { label, resolver });
+        }
+        self.mounts = out;
+        Ok(self)
+    }
+
+    /// The same resolver with no mounts.
+    pub fn without_mounts(&self) -> Self {
+        Resolver { mounts: Vec::new(), ..self.clone() }
+    }
+
+    pub fn mounts(&self) -> &[Mount] {
+        &self.mounts
+    }
+
+    pub fn has_mounts(&self) -> bool {
+        !self.mounts.is_empty()
     }
 
     /// Adds `--ignore` names. The caller validates them (one path component, no separators).
@@ -215,6 +264,26 @@ impl Resolver {
         }
         if listed.as_os_str().is_empty() {
             return Err(Denied::NotRegularFile);
+        }
+
+        // Step 9 (PRD 12.2): a path under `@worktrees/<label>/` is resolved in that mount's own root.
+        if self.has_mounts() {
+            let mut parts = listed.components();
+            if parts.next().and_then(|c| c.as_os_str().to_str()) == Some(MOUNT_DIR) {
+                let label = parts.next().and_then(|c| c.as_os_str().to_str()).ok_or(Denied::NotRegularFile)?;
+                let mount = self.mounts.iter().find(|m| m.label == label).ok_or(Denied::NotFound)?;
+                let rest = rel_to_string(parts.as_path());
+                if rest.is_empty() {
+                    return Err(Denied::NotRegularFile);
+                }
+                let inner = mount.resolver.resolve(&rest, endpoint)?;
+                let prefix = mount.prefix();
+                return Ok(Resolved {
+                    path: inner.path,
+                    canonical_rel: format!("{prefix}{}", inner.canonical_rel),
+                    listed_rel: format!("{prefix}{}", inner.listed_rel),
+                });
+            }
         }
 
         // Step 4: canonicalize resolves every symlink.
@@ -666,5 +735,54 @@ mod tests {
         let tree = crate::tree::scan(&r);
         let listed: Vec<_> = tree.index.keys().cloned().collect();
         assert_eq!(listed, vec!["ok.md".to_string()]);
+    }
+
+    /// UT-49: a mount resolves in its own root; the denials of a mount are the denials of a root.
+    #[test]
+    fn ut_49_mounts_resolve_in_their_own_root() {
+        let main = TestDir::new("ut49main");
+        main.write("README.md", "# main");
+        main.write("@worktrees/p.md", "# a real folder with the reserved name");
+        let wt = TestDir::new("ut49wt");
+        // the worktree lives under a dot folder: only paths relative to it count for visibility
+        let rel = ".claude/worktrees/feat";
+        wt.write(&format!("{rel}/docs/a.md"), "# a");
+        wt.write(&format!("{rel}/.git/config"), "[core]");
+        wt.write(&format!("{rel}/node_modules/x.md"), "# n");
+        wt.symlink(main.path.join("README.md"), &format!("{rel}/link-main"));
+        wt.symlink("/etc/hosts", &format!("{rel}/link-out"));
+        let mount_dir = wt.path.join(rel);
+
+        let plain = Resolver::new(&main.path, false).unwrap();
+        assert!(plain.resolve("@worktrees/p.md", Endpoint::Files).is_ok(), "no mounts: an ordinary name");
+
+        let r = Resolver::new(&main.path, false)
+            .unwrap()
+            .with_mounts(vec![("feat".to_string(), mount_dir.clone())])
+            .unwrap();
+        let canon = fs::canonicalize(&mount_dir).unwrap();
+        for input in ["@worktrees/feat/docs/a.md", "./@worktrees//feat/docs/a.md"] {
+            let got = r.resolve(input, Endpoint::Files).expect(input);
+            assert_eq!(got.path, canon.join("docs/a.md"));
+            assert_eq!(got.canonical_rel, "@worktrees/feat/docs/a.md");
+            assert_eq!(got.listed_rel, "@worktrees/feat/docs/a.md");
+        }
+        assert!(r.resolve("README.md", Endpoint::Files).is_ok(), "the served root is unchanged");
+
+        let denied = [
+            ("@worktrees/nolabel/docs/a.md", Denied::NotFound),
+            ("@worktrees/p.md", Denied::NotFound), // the reserved name wins over a real file
+            ("@worktrees", Denied::NotRegularFile),
+            ("@worktrees/feat", Denied::NotRegularFile),
+            ("@worktrees/feat/../README.md", Denied::Traversal("parent-dir")),
+            ("@worktrees/feat/link-main", Denied::OutsideRoot),
+            ("@worktrees/feat/link-out", Denied::OutsideRoot),
+            ("@worktrees/feat/.git/config", Denied::NotVisible),
+            ("@worktrees/feat/node_modules/x.md", Denied::NotVisible),
+            ("@worktrees/feat/docs/missing.md", Denied::NotFound),
+        ];
+        for (input, why) in denied {
+            assert_eq!(r.resolve(input, Endpoint::Files), Err(why), "input {input:?}");
+        }
     }
 }

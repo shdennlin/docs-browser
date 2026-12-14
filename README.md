@@ -45,6 +45,8 @@ dbr [OPTIONS] [DIRECTORY]
   --no-open          do not open the page in the default browser (it opens by default)
   --include-hidden   make dot-prefixed files and folders visible and readable
   --ignore <NAME>    hide every file or folder with this exact name, at any depth (repeatable; adds to the built-in list: .git, node_modules, dist, build, .cache)
+  --all-worktrees    also list the git worktrees of the repository, of every repository inside the folder and of the
+                     repositories inside those worktrees, under @worktrees/ (found once at startup)
   -v, --verbose      log every request to stderr
   -h, --help         print help
   -V, --version      print the version
@@ -56,6 +58,13 @@ dbr [OPTIONS] [DIRECTORY]
 - Listed: Markdown (`.md`, `.markdown`), HTML (`.htm`, `.html`), images (`.png`, `.jpg`, `.jpeg`, `.gif`,
   `.webp`, `.avif`), PDF, and JSON, YAML and CSV (`.json`, `.yaml`, `.yml`, `.csv`). Images and PDF are shown directly;
   JSON and YAML are shown as highlighted text; CSV is shown as a read-only table with column letters and a rainbow tint per column. A page can also load the CSS, JavaScript, images and fonts next to it.
+- `--all-worktrees` finds the git worktrees that belong to the folder (the repository around it, every repository
+  inside it, and the repositories inside those worktrees) with `git worktree list`, and lists each one in the same
+  tree under `@worktrees/<name>/`. One `Worktree <name>: <path>` line is printed for each at startup. A worktree added or removed later
+  (`git worktree add`, `remove`, or a folder deleted by hand) is found without a restart: the tree updates and a
+  `Worktree` line is printed. A worktree is listed only when its folder holds
+  its own `.git`, and the name `@worktrees` is reserved while the flag is on. Everything else (the whitelist, hidden
+  files, symlinks that leave a worktree) works inside each worktree as it does for the folder itself.
 - `/?file=docs/architecture.md#section` opens a file directly; the address bar always shows the current file.
 - Drag the divider between the list and the preview to change the width of the list (keyboard: focus the
   divider, then Left, Right or Home; double click resets it). The width is remembered by the browser.
@@ -68,7 +77,8 @@ dbr [OPTIONS] [DIRECTORY]
 The server is read-only and meant for one person on one machine.
 
 - It binds to `127.0.0.1` by default. `--host 0.0.0.0` works but prints a warning: every visible file is then
-  readable by your network, and the `Host` check is off (the `Origin` check stays on).
+  readable by your network, and the `Host` check is off (the `Origin` check stays on). With `--all-worktrees`
+  that includes the files of every listed worktree.
 - Every request path is resolved against the canonical root. `..`, absolute paths, symlinks that leave the
   folder, and case variants such as `Node_Modules` are refused with a plain 404.
 - `.git`, `node_modules`, `dist`, `build` and `.cache` are never served. Dot-prefixed files are hidden unless

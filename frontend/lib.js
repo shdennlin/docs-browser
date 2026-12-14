@@ -137,11 +137,20 @@
     return { path: rest, hash: hash };
   }
 
+  // A file of a worktree mount (`--all-worktrees`, PRD 7.6) is listed as `@worktrees/<label>/path`. Its
+  // links and images belong to that worktree: the base is the two leading components, and a link may not
+  // climb above them.
+  function mountBase(file) {
+    var m = /^@worktrees\/([^\/]+)\//.exec(String(file));
+    return m ? ['@worktrees', m[1]] : [];
+  }
+
   // Resolves `rel` against the directory of `currentFile`. Returns a root-relative listed path,
-  // or null when the target leaves the root or is malformed.
+  // or null when the target leaves the root (or the worktree it is in) or is malformed.
   function resolveRelative(currentFile, rel) {
+    var base = mountBase(currentFile);
     var parts;
-    if (rel.charAt(0) === '/') { parts = []; } else {
+    if (rel.charAt(0) === '/') { parts = base.slice(); } else {
       parts = String(currentFile).split('/');
       parts.pop();
     }
@@ -151,13 +160,13 @@
       if (seg === null) return null;
       if (seg === '' || seg === '.') continue;
       if (seg === '..') {
-        if (parts.length === 0) return null;
+        if (parts.length <= base.length) return null;
         parts.pop();
       } else {
         parts.push(seg);
       }
     }
-    return parts.length ? parts.join('/') : null;
+    return parts.length > base.length ? parts.join('/') : null;
   }
 
   function hasIgnoredSegment(path) {
@@ -553,7 +562,26 @@
     return '…/' + parts[parts.length - 1] + '/';
   }
 
+  // ---------------------------------------------------------------- full-screen viewer (PRD 7.4)
+  var VIEW_MIN = 0.05, VIEW_MAX = 20;
+
+  // The scale that puts a w x h picture inside a vw x vh window (92% of each side), never above cap.
+  function fitScale(vw, vh, w, h, cap) {
+    vw = Number(vw); vh = Number(vh); w = Number(w); h = Number(h); cap = Number(cap);
+    if (!(vw > 0 && vh > 0 && w > 0 && h > 0)) return 1;
+    return Math.min(vw * 0.92 / w, vh * 0.92 / h, cap > 0 ? cap : 1);
+  }
+
+  // Zooms the view {x, y, s} by factor around the window point (cx, cy): the content point under it stays.
+  function zoomView(v, factor, cx, cy) {
+    if (!(factor > 0)) return { x: v.x, y: v.y, s: v.s };
+    var ns = Math.min(VIEW_MAX, Math.max(VIEW_MIN, v.s * factor));
+    var k = ns / v.s;
+    return { x: cx - (cx - v.x) * k, y: cy - (cy - v.y) * k, s: ns };
+  }
+
   return {
+    VIEW_MIN: VIEW_MIN, VIEW_MAX: VIEW_MAX, fitScale: fitScale, zoomView: zoomView,
     SIDEBAR_DEFAULT: SIDEBAR_DEFAULT, SIDEBAR_MIN: SIDEBAR_MIN,
     fileName: fileName, parentFolder: parentFolder, fitFolder: fitFolder,
     parseCsv: parseCsv, parseCsvRecords: parseCsvRecords, parseJson: parseJson, jsonSummary: jsonSummary, isJson: isJson, jsonPathLabel: jsonPathLabel, jsonSearch: jsonSearch, hasLongLine: hasLongLine, splitLines: splitLines, columnLetters: columnLetters, isNumericCell: isNumericCell, rainbowClass: rainbowClass, keyColorClass: keyColorClass,
