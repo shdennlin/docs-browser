@@ -1020,7 +1020,8 @@ checks['AC-110'] = async (cdp) => {
 };
 
 // ---- AC-112: each changed Markdown block has a bar and a hover (PRD 7.4): a block staged is blue, one not staged
-// is green; an unchanged block with a committed time has the time only; an untracked file has no marks.
+// is green; an unchanged block with a committed time has the time only; an untracked file is new (state n, AC-135).
+// the margin of changed line numbers (AC-125) is a child of the block: its text is not part of the block's text
 checks['AC-112'] = async (cdp) => {
   const p = await openPage(cdp, null);
   try {
@@ -1029,7 +1030,7 @@ checks['AC-112'] = async (cdp) => {
     await waitFor(() => p.ev("!!document.querySelector('#preview .edit-u')"), 8000, 100);
     const r = await q(`(function () {
       var blocks = Array.prototype.slice.call(document.querySelectorAll('#preview [data-lines]'));
-      var by = function (text) { return blocks.find(function (b) { return b.textContent.trim() === text; }); };
+      var by = function (text) { return blocks.find(function (b) { return (function (x) { var c = x.cloneNode(true); c.querySelectorAll('.edit-margin').forEach(function (m) { m.remove(); }); return c.textContent.trim(); })(b) === text; }); };
       var one = by('one'), two = by('TWO'), three = by('THREE');
       return {
         oneClass: one.className, oneTitle: one.dataset.editText,
@@ -1040,23 +1041,23 @@ checks['AC-112'] = async (cdp) => {
     // hovering the block shows the popover at once (no native tooltip): dispatch the mouseover the browser sends
     // the pointer at (600, 300): the popover sits beside it, inside the window
     await q(`(function () {
-      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return b.textContent.trim() === 'TWO'; });
+      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return (function (x) { var c = x.cloneNode(true); c.querySelectorAll('.edit-margin').forEach(function (m) { m.remove(); }); return c.textContent.trim(); })(b) === 'TWO'; });
       two.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 600, clientY: 300 }));
       return true;
     })()`);
     await sleep(60);
     const pop = await q(`(function () {
-      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return b.textContent.trim() === 'TWO'; });
+      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return (function (x) { var c = x.cloneNode(true); c.querySelectorAll('.edit-margin').forEach(function (m) { m.remove(); }); return c.textContent.trim(); })(b) === 'TWO'; });
       var p = document.getElementById('edit-popover');
       var b = p.getBoundingClientRect();
       return { shown: !p.hidden, text: p.textContent, native: two.hasAttribute('title'), left: b.left, top: b.top, inside: b.left >= 600 && b.top >= 300 && b.right <= innerWidth && b.bottom <= innerHeight };
     })()`);
-    const untracked = await q("fetch('/api/marks?path=repo-demo/b.md').then(function (x) { return x.status })");
+    const untracked = await q("fetch('/api/marks?path=repo-demo/b.md').then(function (x) { return x.json().then(function (b) { return { status: x.status, states: b.states }; }); })");
     const ok = r.oneClass === '' && /^T, \d+ years? ago$/.test(r.oneTitle)
       && /^edit-s( edit-joined)?$/.test(r.twoClass) && r.twoTitle.indexOf('Uncommitted changes, staged') === 0 // joined to the next (AC-126)
       && r.threeClass === 'edit-u' && r.threeTitle.indexOf('Uncommitted changes, not staged') === 0
       && pop.shown === true && pop.text.indexOf('Uncommitted changes, staged') === 0 && pop.native === false && pop.inside === true
-      && untracked === 404;
+      && untracked.status === 200 && /^n+$/.test(untracked.states);
     return [ok, JSON.stringify({ ...r, pop, untracked })];
   } finally { await p.close(); }
 };
@@ -1328,16 +1329,17 @@ checks['AC-125'] = async (cdp) => {
     const r = await q(`(function () {
       var out = {};
       out.blocks = Array.prototype.map.call(document.querySelectorAll('#preview [data-edit-lines]'), function (el) {
+        var margin = el.querySelector(':scope > .edit-margin');
         return { lines: el.dataset.editLines, state: el.classList.contains('edit-u') ? 'u' : 's',
-                 after: getComputedStyle(el, '::after').content };
+                 margin: margin ? margin.textContent : null };
       });
       var plain = document.querySelector('#preview [data-lines="3-3"]');
       out.plainHasLines = !!(plain && plain.hasAttribute('data-edit-lines'));
       return out;
     })()`);
     const ok = JSON.stringify(r.blocks) === JSON.stringify([
-      { lines: '5', state: 's', after: '"5"' },
-      { lines: '7', state: 'u', after: '"7"' },
+      { lines: '5', state: 's', margin: '5' },
+      { lines: '7', state: 'u', margin: '7' },
     ]) && r.plainHasLines === false;
     return [ok, JSON.stringify(r)];
   } finally { await p.close(); }
@@ -2333,6 +2335,67 @@ checks['AC-83'] = async (cdp) => {
 };
 
 // ---------------------------------------------------------------- run
+// ---- AC-134: each changed line number of the Markdown margin takes the colour of its own state (PRD 7.4): in one
+// paragraph, line 4 is staged (blue) and line 5 is not staged (green); the bar of the block is the block's state.
+checks['AC-134'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=repo-demo/margin.md'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .edit-u[data-edit-lines]')"), 8000, 100);
+    const r = await q(`(function () {
+      var b = document.querySelector('#preview [data-edit-lines]');
+      if (!b) return { found: false };
+      return {
+        found: true, cls: b.className, lines: b.dataset.editLines,
+        runs: Array.prototype.map.call(b.querySelectorAll(':scope > .edit-margin > .edit-run'), function (r) {
+          return { text: r.textContent, cls: r.className, color: getComputedStyle(r).color };
+        })
+      };
+    })()`);
+    const ok = r.found === true && /(^| )edit-u( |$)/.test(r.cls) && r.lines === '4\n5'
+      && JSON.stringify(r.runs) === JSON.stringify([
+        { text: '4', cls: 'edit-run edit-run-s', color: 'rgb(56, 139, 253)' },
+        { text: '5', cls: 'edit-run edit-run-u', color: 'rgb(46, 160, 67)' },
+      ]);
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
+// ---- AC-135: a file that is not in HEAD is new (PRD 7.4, 11): its blocks and text rows get the amber state n with
+// the margin of their lines; the marks answer 200 with only n; an ignored file has no marks.
+checks['AC-135'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=repo-demo/new.md'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .edit-n')"), 8000, 100);
+    const md = await q(`(function () {
+      return Array.prototype.map.call(document.querySelectorAll('#preview .edit-n'), function (el) {
+        return {
+          tag: el.tagName, bar: getComputedStyle(el, '::before').backgroundColor, title: el.dataset.editText,
+          runs: Array.prototype.map.call(el.querySelectorAll(':scope > .edit-margin > .edit-run'), function (r) {
+            return { text: r.textContent, color: getComputedStyle(r).color };
+          })
+        };
+      });
+    })()`);
+    const amber = 'rgb(210, 153, 34)';
+    const mdOk = md.length === 2 && md.every(function (b) { return b.bar === amber && b.title === 'New, not committed'; })
+      && JSON.stringify(md.map(function (b) { return b.runs; })) === JSON.stringify([
+        [{ text: '1', color: amber }], [{ text: '3', color: amber }],
+      ]);
+    await p.goto('/?file=repo-demo/new-events.jsonl'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('.text-preview .tl.edit-n')"), 8000, 100);
+    const rows = await q("Array.prototype.map.call(document.querySelectorAll('.text-preview .tl'), function (r) { return r.className; })");
+    const rowsOk = rows.length === 2 && rows.every(function (c) { return c.indexOf('edit-n') >= 0; });
+    const api = await q("fetch('/api/marks?path=repo-demo/new.md').then(function (x) { return x.json().then(function (b) { return { status: x.status, states: b.states }; }); })");
+    const ignored = await q("fetch('/api/marks?path=repo-demo/ignored.md').then(function (x) { return x.status })");
+    const ok = mdOk && rowsOk && api.status === 200 && /^n+$/.test(api.states) && ignored === 404;
+    return [ok, JSON.stringify({ md, rows, api, ignored })];
+  } finally { await p.close(); }
+};
+
 const wanted = IDS.length ? IDS : Object.keys(checks);
 const out = [];
 let browser;

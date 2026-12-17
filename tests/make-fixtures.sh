@@ -299,6 +299,17 @@ if command -v git >/dev/null 2>&1; then
     git add marks.md
     printf '# Marks\n\none\n\nTWO\n\nTHREE\n' > marks.md
     git add sheet.csv
+    # Edit marks by line (PRD 7.4, AC-134): 'BETA' is staged and 'GAMMA' is not staged, in one paragraph.
+    printf '# Margin\n\nalpha\nbeta\ngamma\n' > margin.md
+    git add margin.md
+    GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid GIT_AUTHOR_DATE='2024-01-02T03:04:05Z' GIT_COMMITTER_DATE='2024-01-02T03:04:05Z' \
+      git -c commit.gpgsign=false commit -q -m 'add the margin note' -- margin.md
+    printf '# Margin\n\nalpha\nBETA\ngamma\n' > margin.md
+    git add margin.md
+    printf '# Margin\n\nalpha\nBETA\nGAMMA\n' > margin.md
+    # New files (PRD 7.4, AC-135): untracked, so they are new and not in HEAD. ignored.md stays ignored.
+    printf '# New\n\nfresh text\n' > new.md
+    printf '{"n":1}\n{"n":2}\n' > new-events.jsonl
   )
 fi
 

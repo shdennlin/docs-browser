@@ -24,7 +24,8 @@ const BLAME_LIMIT: u64 = 16 * 1024 * 1024;
 pub struct Marks {
     /// Per line, the commit time in seconds since the Unix epoch, or `null` for a line not committed yet.
     pub times: Vec<Option<i64>>,
-    /// Per line: `c` committed, `s` changed and staged, `u` changed and not staged.
+    /// Per line: `c` committed, `s` changed and staged, `u` changed and not staged, `n` new (the file is not in
+    /// HEAD, so every line is `n`).
     pub states: String,
     /// Per line, the author of its commit (the name git records), or `null` for a line not committed yet.
     pub authors: Vec<Option<String>>,
@@ -42,13 +43,15 @@ pub fn file_marks(path: &Path) -> Option<Marks> {
     let name = path.file_name()?.to_str()?;
     let worktree = String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned();
 
-    let head = git_raw(dir, &["cat-file", "-p", &format!("HEAD:./{name}")], BLAME_LIMIT)?;
+    let lines = worktree.split_inclusive('\n').count();
+    let Some(head) = git_raw(dir, &["cat-file", "-p", &format!("HEAD:./{name}")], BLAME_LIMIT) else {
+        return new_file_marks(dir, name, lines);
+    };
     // --incremental: one header per group of lines and no line text, so a large file stays far below the limit.
     let blame = git_raw(dir, &["blame", "--incremental", "--no-textconv", "HEAD", "--", name], BLAME_LIMIT)?;
     let (head_commit, commit_time, commit_author) = parse_blame(&blame);
     let index = git_raw(dir, &["cat-file", "-p", &format!(":./{name}")], BLAME_LIMIT)?;
 
-    let lines = worktree.split_inclusive('\n').count();
 
     // A working-file line that HEAD also has (unchanged since that commit) takes the commit of its HEAD line.
     let mut head_line: Vec<Option<usize>> = vec![None; lines];
@@ -113,6 +116,20 @@ pub fn file_marks(path: &Path) -> Option<Marks> {
         states.push(state);
     }
     Some(Marks { times, states, authors })
+}
+
+/// The marks of a file that is not in HEAD (PRD 7.4): untracked, or staged but not committed. Every line is new
+/// (`n`), with no time and no author. `None` when git is not a working repository here, or the file is ignored.
+///
+/// `git cat-file` failing is read as "not in HEAD". A git that is slow past its limit fails the same way, so a
+/// committed file can briefly show as new; the next open of the file corrects it.
+fn new_file_marks(dir: &Path, name: &str, lines: usize) -> Option<Marks> {
+    git_raw(dir, &["rev-parse", "--is-inside-work-tree"], 64 * 1024)?;
+    // `check-ignore -q` exits 0 when the file is ignored, and `git_raw` answers only for a successful exit.
+    if git_raw(dir, &["check-ignore", "-q", "--", name], 64 * 1024).is_some() {
+        return None;
+    }
+    Some(Marks { times: vec![None; lines], states: "n".repeat(lines), authors: vec![None; lines] })
 }
 
 /// The commit of each line in blame order, the committer time of each commit, and its author's name.
@@ -210,8 +227,39 @@ mod tests {
         let marks = file_marks(&file).expect("tracked file has marks");
         assert_eq!(marks.states, "csu");
         assert!(marks.times[0].is_some() && marks.times[1].is_none() && marks.times[2].is_none());
-        let new = dir.write("new.md", "# new\n");
-        assert_eq!(file_marks(&new), None, "an untracked file has no marks");
+    }
+
+    /// UT-56: a file that is not in HEAD and not ignored is new: every line is `n`, with no time and no author,
+    /// whether it is untracked or staged. A file matched by `.gitignore`, and a file outside any repository, has none.
+    #[test]
+    fn ut_56_new_files_are_n_and_ignored_or_outside_have_none() {
+        use crate::testutil::TestDir;
+        let dir = TestDir::new("ut56");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir.path)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .status()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).success());
+        dir.write("kept.md", "# kept\n");
+        assert!(git(&["add", "kept.md"]).success());
+        assert!(git(&["commit", "-q", "-m", "first"]).success());
+        dir.write(".gitignore", "secret.md\n");
+        let new = dir.write("new.md", "# new\none\ntwo\n");
+        let marks = file_marks(&new).expect("an untracked file is new, not unmarked");
+        assert_eq!(marks.states, "nnn");
+        assert!(marks.times.iter().all(Option::is_none) && marks.authors.iter().all(Option::is_none));
+        assert!(git(&["add", "new.md"]).success());
+        assert_eq!(file_marks(&new).expect("staged new file").states, "nnn", "staged but not committed is still new");
+        let ignored = dir.write("secret.md", "hidden\n");
+        assert_eq!(file_marks(&ignored), None, "an ignored file has no marks");
+        let outside = TestDir::new("ut56-outside");
+        let loose = outside.write("loose.md", "# loose\n");
+        assert_eq!(file_marks(&loose), None, "a file outside any repository has no marks");
     }
 
     /// UT-41: a malicious clean filter configured in the repository is never run by the marks: they come from

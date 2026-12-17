@@ -306,13 +306,24 @@ test('ut_46 path bar folder: whole when it fits, else the last folders, else an 
 });
 
 // UT-45: a Markdown block's changed line numbers: consecutive changed lines become one range; committed lines are skipped.
-test('ut_45 changed line ranges: runs of changed lines, committed lines skipped', () => {
-  const marks = { states: 'cccsuccscu' }; // lines 1..10: changed at 4, 5, 8 and 10
-  assert.equal(L.changedLineRanges(marks, 1, 10), '4–5\n8\n10');
-  assert.equal(L.changedLineRanges(marks, 1, 3), '');
-  assert.equal(L.changedLineRanges(marks, 6, 6), '');
-  assert.equal(L.changedLineRanges(marks, 4, 5), '4–5');
-  assert.equal(L.changedLineRanges({ states: 'cuc' }, 1, 3), '2');
+test('ut_45 changed line runs: one run per state change, committed lines skipped', () => {
+  const marks = { states: 'cccsuccscu' }; // lines 1..10: changed at 4 (s), 5 (u), 8 (s) and 10 (u)
+  assert.deepEqual(L.changedLineRuns(marks, 1, 10), [
+    { text: '4', state: 's' }, { text: '5', state: 'u' }, { text: '8', state: 's' }, { text: '10', state: 'u' },
+  ]);
+  assert.deepEqual(L.changedLineRuns(marks, 1, 3), []);
+  assert.deepEqual(L.changedLineRuns(marks, 6, 6), []);
+  assert.deepEqual(L.changedLineRuns(marks, 4, 5), [{ text: '4', state: 's' }, { text: '5', state: 'u' }]);
+});
+
+// UT-57: runs of one state, the new state n, and the block state priority u over s over n over c.
+test('ut_57 per-line runs, new state and block priority', () => {
+  assert.deepEqual(L.changedLineRuns({ states: 'nnn' }, 1, 3), [{ text: '1\u20133', state: 'n' }]);
+  assert.deepEqual(L.changedLineRuns({ states: 'cuc' }, 1, 3), [{ text: '2', state: 'u' }]);
+  assert.equal(L.blockMark({ states: 'ncn', times: [null, null, null], authors: [] }, 1, 3).state, 'n');
+  assert.equal(L.blockMark({ states: 'sn', times: [null, null], authors: [] }, 1, 2).state, 's');
+  assert.equal(L.blockMark({ states: 'un', times: [null, null], authors: [] }, 1, 2).state, 'u');
+  assert.equal(L.editMarkText({ state: 'n', time: null, author: null }, 0), 'New, not committed');
 });
 
 // UT-52: a file of a worktree mount keeps its links inside its own worktree; a link that climbs out is plain text.

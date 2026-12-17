@@ -67,6 +67,7 @@
       var s = marks.states.charAt(i);
       if (s === 'u') state = 'u';
       else if (s === 's' && state !== 'u') state = 's';
+      else if (s === 'n' && state === null) state = 'n';
       var t = marks.times[i];
       if (typeof t === 'number' && (time === null || t * 1000 > time)) {
         time = t * 1000;
@@ -81,22 +82,25 @@
     var parts = [];
     if (mark.state === 'u') parts.push('Uncommitted changes, not staged');
     else if (mark.state === 's') parts.push('Uncommitted changes, staged');
+    else if (mark.state === 'n') parts.push('New, not committed');
     if (mark.time !== null) parts.push((mark.author ? mark.author + ', ' : '') + formatAgo(mark.time, now));
     return parts.join(' · ');
   }
 
-  // The changed lines of a block (PRD 7.4): consecutive changed lines (not 'c') as ranges, "3–5" or "7", one
-  // range per line of the result, joined with newlines. Empty when no line of the block is changed.
-  function changedLineRanges(marks, start, end) {
+  // The changed lines of a block (PRD 7.4) as runs of one state: consecutive lines with the same changed state
+  // ('s', 'u' or 'n'; 'c' is skipped). `text` is "3–5" or "7". Empty list when no line of the block is changed.
+  function changedLineRuns(marks, start, end) {
     var runs = [];
     var last = null;
     for (var n = start; n <= end; n++) {
       var s = marks.states.charAt(n - 1);
-      if (s !== 'u' && s !== 's') continue;
-      if (last && last[1] === n - 1) last[1] = n;
-      else { last = [n, n]; runs.push(last); }
+      if (s !== 'u' && s !== 's' && s !== 'n') { last = null; continue; }
+      if (last && last.state === s && last.end === n - 1) last.end = n;
+      else { last = { start: n, end: n, state: s }; runs.push(last); }
     }
-    return runs.map(function (r) { return r[0] === r[1] ? String(r[0]) : r[0] + '\u2013' + r[1]; }).join('\n');
+    return runs.map(function (r) {
+      return { text: r.start === r.end ? String(r.start) : r.start + '\u2013' + r.end, state: r.state };
+    });
   }
 
   // ---------------------------------------------------------------- slugs (GitHub style)
@@ -589,7 +593,7 @@
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,
     queryTokens: queryTokens, fuzzyMatch: fuzzyMatch, fuzzyFiles: fuzzyFiles, collectDirs: collectDirs,
-    formatAgo: formatAgo, blockMark: blockMark, editMarkText: editMarkText, changedLineRanges: changedLineRanges,
+    formatAgo: formatAgo, blockMark: blockMark, editMarkText: editMarkText, changedLineRuns: changedLineRuns,
     ext: ext, isMarkdown: isMarkdown, isHtml: isHtml, isSupported: isSupported,
     isImage: isPreviewImage, isPdf: isPdf, isPreviewText: isPreviewText, textLanguage: textLanguage,
     badgeFor: badgeFor,

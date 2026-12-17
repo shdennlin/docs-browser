@@ -740,11 +740,25 @@
       var mark = L.blockMark(marks, it.start, it.end);
       if (mark.state === 'u') it.el.classList.add('edit-u');
       else if (mark.state === 's') it.el.classList.add('edit-s');
+      else if (mark.state === 'n') it.el.classList.add('edit-n');
       var text = L.editMarkText(mark, now);
       if (text) it.el.dataset.editText = text;
       if (withLines && mark.state) {
-        var lines = L.changedLineRanges(marks, it.start, it.end);
-        if (lines) it.el.dataset.editLines = lines;
+        // The margin: one run per state, each in its own colour (PRD 7.4). data-edit-lines keeps the plain text.
+        var runs = L.changedLineRuns(marks, it.start, it.end);
+        if (runs.length) {
+          it.el.dataset.editLines = runs.map(function (r) { return r.text; }).join('\n');
+          var margin = document.createElement('span');
+          margin.className = 'edit-margin';
+          margin.setAttribute('aria-hidden', 'true');
+          runs.forEach(function (r) {
+            var span = document.createElement('span');
+            span.className = 'edit-run edit-run-' + r.state;
+            span.textContent = r.text;
+            margin.appendChild(span);
+          });
+          it.el.appendChild(margin);
+        }
       }
     });
   }
@@ -760,7 +774,7 @@
   function joinEditBars(items) {
     items.forEach(function (it) {
       var next = it.el.nextElementSibling;
-      var changed = function (el) { return el && (el.classList.contains('edit-u') || el.classList.contains('edit-s')); };
+      var changed = function (el) { return el && (el.classList.contains('edit-u') || el.classList.contains('edit-s') || el.classList.contains('edit-n')); };
       if (!changed(it.el) || !changed(next)) return;
       var gap = next.getBoundingClientRect().top - it.el.getBoundingClientRect().bottom;
       if (gap > 0) {
