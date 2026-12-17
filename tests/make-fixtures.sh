@@ -310,6 +310,93 @@ if command -v git >/dev/null 2>&1; then
     # New files (PRD 7.4, AC-135): untracked, so they are new and not in HEAD. ignored.md stays ignored.
     printf '# New\n\nfresh text\n' > new.md
     printf '{"n":1}\n{"n":2}\n' > new-events.jsonl
+    # A file with a changed line that is not staged (PRD 8.3, AC-138): the check stages it.
+    printf '# Live\n\nfirst line\n' > live.md
+    git add live.md
+    GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid GIT_AUTHOR_DATE='2024-01-02T03:04:05Z' GIT_COMMITTER_DATE='2024-01-02T03:04:05Z' \
+      git -c commit.gpgsign=false commit -q -m 'add the live note' -- live.md
+    printf '# Live\n\nfirst line changed\n' > live.md
+    # Every kind of block with a changed line (PRD 7.4, AC-136). The committed file, then version A (table cell and
+    # heading staged) and version B in the working tree (list, code, Mermaid and rule not staged).
+    cat > blocks.md <<'EOF'
+# Blocks
+
+Intro paragraph.
+
+| a | b |
+|---|---|
+| 1 | 2 |
+
+- item one
+- item two
+
+```js
+const x = 1;
+```
+
+```mermaid
+graph TD
+  A --> B
+```
+
+---
+
+## Last
+EOF
+    git add blocks.md
+    GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid GIT_AUTHOR_DATE='2024-01-02T03:04:05Z' GIT_COMMITTER_DATE='2024-01-02T03:04:05Z' \
+      git -c commit.gpgsign=false commit -q -m 'add the blocks note' -- blocks.md
+    cat > blocks.md <<'EOF'
+# Blocks
+
+Intro paragraph.
+
+| a | b |
+|---|---|
+| 9 | 2 |
+
+- item one
+- item two
+
+```js
+const x = 1;
+```
+
+```mermaid
+graph TD
+  A --> B
+```
+
+---
+
+## LAST
+EOF
+    git add blocks.md
+    cat > blocks.md <<'EOF'
+# Blocks
+
+Intro paragraph.
+
+| a | b |
+|---|---|
+| 9 | 2 |
+
+- ITEM ONE
+- item two
+
+```js
+const x = 2;
+```
+
+```mermaid
+graph TD
+  A --> C
+```
+
+***
+
+## LAST
+EOF
   )
 fi
 

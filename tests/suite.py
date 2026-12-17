@@ -158,7 +158,7 @@ def flatten(entries, prefix=""):
 
 
 # Unit tests that live in frontend/lib.test.js and run with node, not cargo.
-FRONTEND_UNIT_TESTS = {"UT-55", "UT-28", "UT-31", "UT-32", "UT-37", "UT-40", "UT-42", "UT-45", "UT-46", "UT-52", "UT-57"}
+FRONTEND_UNIT_TESTS = {"UT-55", "UT-28", "UT-31", "UT-32", "UT-37", "UT-40", "UT-42", "UT-45", "UT-46", "UT-52", "UT-57", "UT-60"}
 
 
 def node_unit_test(ctx):
@@ -520,7 +520,7 @@ def ac_36(ctx):
 CHROME_DEFAULT = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 BROWSER_IDS = ["AC-03b", "AC-04", "AC-05", "AC-06", "AC-07b", "AC-09", "AC-10", "AC-12b",
                "AC-13b", "AC-15", "AC-17", "AC-40", "AC-41", "AC-42", "AC-70", "AC-71", "AC-72", "AC-73", "AC-74", "AC-75", "AC-76", "AC-77", "AC-78", "AC-79", "AC-80", "AC-81", "AC-82", "AC-83", "AC-84", "AC-85", "AC-86", "AC-87",
-               "AC-90", "AC-92", "AC-93", "AC-95", "AC-98", "AC-99", "AC-100", "AC-101", "AC-102", "AC-103", "AC-104", "AC-105", "AC-106", "AC-107", "AC-110", "AC-111", "AC-112", "AC-113", "AC-114", "AC-115", "AC-116", "AC-117", "AC-118", "AC-119", "AC-120", "AC-121", "AC-122", "AC-123", "AC-124", "AC-125", "AC-126", "AC-127", "AC-133", "AC-134", "AC-135"]
+               "AC-90", "AC-92", "AC-93", "AC-95", "AC-98", "AC-99", "AC-100", "AC-101", "AC-102", "AC-103", "AC-104", "AC-105", "AC-106", "AC-107", "AC-110", "AC-111", "AC-112", "AC-113", "AC-114", "AC-115", "AC-116", "AC-117", "AC-118", "AC-119", "AC-120", "AC-121", "AC-122", "AC-123", "AC-124", "AC-125", "AC-126", "AC-127", "AC-133", "AC-134", "AC-135", "AC-136", "AC-138", "AC-139"]
 
 
 def run_browser(ctx, base, ids):
@@ -587,7 +587,8 @@ def ac_16(ctx):
 # ---------------------------------------------------------------- M4
 BROWSER_IDS_M4 = ["AC-43", "AC-44", "AC-45", "AC-46", "AC-47", "AC-52", "AC-53", "AC-54"]
 PORT_SSE = 4104     # server used by the shutdown check
-PORT_CAP = 4105     # server used by the SSE cap check
+PORT_CAP = 4105
+PORT_GIT = 4120      # AC-137: a served subfolder of a repository     # server used by the SSE cap check
 
 
 class SSE:
@@ -733,6 +734,43 @@ def ac_50(ctx):
         took = time.time() - t0
         sse.close()
     return bye is not None and code == 0 and took <= 2.0, f"bye_received={bye is not None} exit_code={code} took={took:.2f}s"
+
+
+@ac("AC-137")
+def ac_137(ctx):
+    """PRD 8.1, 8.3: a git state change reaches the stream even when the served root is a subfolder, and reads do not."""
+    base = tempfile.mkdtemp(prefix="ac137-")
+    try:
+        repo = os.path.join(base, "repo")
+        sub = os.path.join(repo, "sub")
+        os.makedirs(sub)
+        env = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+
+        def git(*args):
+            return subprocess.run(["git", "-C", repo, *env, *args], capture_output=True, text=True, check=True)
+
+        git("init", "-q")
+        one = os.path.join(sub, "one.md")
+        with open(one, "w") as f:
+            f.write("one\n")
+        git("add", "sub/one.md")
+        git("commit", "-qm", "first")
+        with Server(ctx["bin"], sub, PORT_GIT):
+            sse = SSE(PORT_GIT)
+            with open(one, "w") as f:
+                f.write("ONE\n")
+            git("add", "sub/one.md")
+            after_add = [e for e in sse.events(3.0) if e.get("type") == "git"]
+            for path in ("/api/status", "/api/tree", "/api/info?path=one.md", "/api/marks?path=one.md"):
+                get(PORT_GIT, path)
+            during_reads = [e for e in sse.events(2.0) if e.get("type") == "git"]
+            git("commit", "-qm", "second")
+            after_commit = [e for e in sse.events(3.0) if e.get("type") == "git"]
+            sse.close()
+        ok = len(after_add) >= 1 and not during_reads and len(after_commit) >= 1
+        return ok, f"git events: after add={len(after_add)}, during reads={len(during_reads)}, after commit={len(after_commit)}"
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
 
 
 @ac("AC-51")
@@ -1582,6 +1620,21 @@ def ac_67(ctx):
 
 
 # ---------------------------------------------------------------- driver
+# Checks that open a real browser tab: they skip unless DOCS_BROWSER_SUITE_OPEN=1 (PRD 13).
+OPENER_SKIPS = {"AC-63", "AC-68"}
+OPENER_NOTE = "would open a real browser tab"
+
+
+def exit_code(results):
+    """0 when no check fails or is a TODO and every SKIP is an opener check; otherwise 1 (PRD 13)."""
+    for ac_id, _m, status, note in results:
+        if status in ("FAIL", "TODO"):
+            return 1
+        if status == "SKIP" and not (ac_id in OPENER_SKIPS and note.startswith(OPENER_NOTE)):
+            return 1
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--milestone", default="all")
@@ -1592,11 +1645,11 @@ def main():
     p.add_argument("--only", default="", help="comma-separated IDs to run (default: all rows of the milestone)")
     args = p.parse_args()
 
-    if not os.path.exists(FIXTURE_SITE):
-        sh(["./tests/make-fixtures.sh"], cwd=ROOT)
-    if not os.path.exists(args.bin):
-        if args.bin == os.path.join(ROOT, "target", "release", "dbr"):
-            sh(["cargo", "build", "--release", "--quiet"], cwd=ROOT)
+    # Always fresh: a stale fixture (a staged file from an earlier run) or a stale binary would make checks
+    # pass or fail for the wrong reason. Both are rebuilt on every run (suite run results depend on them).
+    sh(["./tests/make-fixtures.sh"], cwd=ROOT)
+    if args.bin == os.path.join(ROOT, "target", "release", "dbr"):
+        sh(["cargo", "build", "--release", "--quiet"], cwd=ROOT)
     args.bin = os.path.abspath(args.bin)
     ctx = {"bin": args.bin, "platform": args.platform, "servers": {}, "chrome": args.chrome,
            "write_benchmark": args.write_benchmark}
@@ -1632,7 +1685,7 @@ def main():
     for r in results:
         counts[r[2]] = counts.get(r[2], 0) + 1
     print("summary: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
-    sys.exit(0 if all(r[2] == "PASS" for r in results) else 1)
+    sys.exit(exit_code(results))
 
 
 if __name__ == "__main__":

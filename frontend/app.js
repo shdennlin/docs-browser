@@ -9,6 +9,7 @@
 
   var state = {
     missing: false,
+    gitStates: {}, // listed path -> 'u' | 's' | 'n' from /api/status (PRD 7.3, 11)
     tree: [],
     treePaths: new Set(),
     treeDirs: new Set(),  // every folder path of the tree
@@ -428,6 +429,8 @@
         a.appendChild(makeBadge(e.name));
         a.appendChild(document.createTextNode(e.name));
         if (e.ignored) a.className = 'git-ignored'; // git ignores this file: gray, as in VS Code
+        var gitClass = L.treeStateClass(state.gitStates[e.path]);
+        if (gitClass) a.classList.add(gitClass); // changed, staged or new (PRD 7.3)
         li.className = 'file-row';
         li.appendChild(a);
         var fileActions = document.createElement('span');
@@ -525,6 +528,30 @@
     if (state.truncated) banner('Tree truncated', els.treeBanners);
     renderTree();
     if (state.mode === 'contents' && state.query.trim().length >= 2) runSearch();
+    loadStatus();
+  }
+
+  // The git state of every listed file (PRD 7.3, 11), fetched after the tree and on changes. Several changes in a
+  // quick burst cost one request: the state is fetched once the burst is quiet.
+  var statusTimer = null;
+  function scheduleStatus() {
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(loadStatus, 300);
+  }
+  function loadStatus() {
+    clearTimeout(statusTimer);
+    return fetch('/api/status', { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('status request failed: ' + res.status);
+      return res.json();
+    }).then(function (states) {
+      state.gitStates = states || {};
+      var rows = els.tree.querySelectorAll('a[data-path]');
+      Array.prototype.forEach.call(rows, function (a) {
+        a.classList.remove('git-u', 'git-s', 'git-n');
+        var cls = L.treeStateClass(state.gitStates[a.dataset.path]);
+        if (cls) a.classList.add(cls);
+      });
+    }).catch(function () { /* the next event retries */ });
   }
 
   // ------------------------------------------------------------ preview
@@ -754,7 +781,7 @@
           runs.forEach(function (r) {
             var span = document.createElement('span');
             span.className = 'edit-run edit-run-' + r.state;
-            span.textContent = r.text;
+            span.dataset.text = r.text; // drawn by CSS: the number is not part of the block's text (PRD 7.4)
             margin.appendChild(span);
           });
           it.el.appendChild(margin);
@@ -1697,6 +1724,7 @@
     var current = state.current;
     switch (ev.type) {
       case 'changed':
+        scheduleStatus(); // an edit changes a file's state (changed and not staged)
         if (!current) return;
         if (ev.path === current) {
           if (L.isHtml(current)) reloadHtml(); else scheduleReload();
@@ -1722,6 +1750,12 @@
             scheduleReload(); // the file is back: restore the preview
           }
         }).catch(function () { /* the next event retries */ });
+        break;
+      case 'git':
+        // The index, HEAD or refs changed (a stage or a commit): the open file's marks and info may be stale (PRD 8.3),
+        // and the tree's states too.
+        scheduleStatus();
+        if (current && !state.missing) scheduleReload();
         break;
       case 'denied': showAllowPrompt(ev.path); break;
       case 'resync': resync(); break;

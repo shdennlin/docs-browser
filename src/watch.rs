@@ -28,6 +28,9 @@ pub enum LiveEvent {
     Changed { path: String },
     Removed { path: String },
     Tree,
+    /// Git state changed: the index, HEAD, packed-refs or refs of a served repository (PRD 8.3). The client
+    /// re-renders the open file and refreshes the tree's git states.
+    Git,
     /// A page asked for a data file the whitelist refuses; the viewer may offer to allow it (PRD 7.4).
     Denied { path: String },
     Resync,
@@ -42,6 +45,8 @@ pub struct Batch {
     pub rescan: bool,
     /// A worktree was probably added or removed (`--all-worktrees`, PRD 7.6): find the mounts again.
     pub rediscover: bool,
+    /// Git state of a served repository changed (PRD 8.3): clients are told.
+    pub git: bool,
 }
 
 impl Batch {
@@ -49,6 +54,7 @@ impl Batch {
         self.paths.extend(other.paths);
         self.rescan |= other.rescan;
         self.rediscover |= other.rediscover;
+        self.git |= other.git;
     }
 }
 
@@ -212,6 +218,9 @@ impl Pipeline {
         for path in classified.changed {
             self.state.send_event(LiveEvent::Changed { path });
         }
+        if batch.git {
+            self.state.send_event(LiveEvent::Git);
+        }
     }
 }
 
@@ -302,6 +311,8 @@ struct WatchShared {
     roots: RwLock<Vec<PathBuf>>,
     /// Common git folders whose `worktrees` folder is watched.
     git_dirs: RwLock<Vec<PathBuf>>,
+    /// The git folders of the repositories of the served roots (PRD 8.1, 8.3).
+    repos: RwLock<Vec<GitDirs>>,
 }
 
 /// Keeps the OS watcher alive for as long as it is held, and changes what it watches (PRD 8.1, 7.6).
@@ -320,6 +331,8 @@ impl WatcherHandle {
     pub fn update(&self, roots: &[PathBuf], git_dirs: &[PathBuf]) -> Result<(), String> {
         *self.shared.roots.write().expect("watch roots") = roots.to_vec();
         *self.shared.git_dirs.write().expect("watch git dirs") = git_dirs.to_vec();
+        let repos: Vec<GitDirs> = roots.iter().filter_map(|r| repo_git_dirs(r)).collect();
+        *self.shared.repos.write().expect("watch repos") = repos.clone();
         let recursive: Vec<PathBuf> = watch_roots(roots).into_iter().map(Path::to_path_buf).collect();
         let mut desired: Vec<(PathBuf, RecursiveMode)> =
             recursive.iter().map(|r| (r.clone(), RecursiveMode::Recursive)).collect();
@@ -329,6 +342,15 @@ impl WatcherHandle {
             let covered = recursive.iter().any(|r| target.starts_with(r));
             if !covered && !desired.iter().any(|(p, _)| *p == target) {
                 desired.push((target, RecursiveMode::NonRecursive));
+            }
+        }
+        // The git state (PRD 8.1): a git folder outside a root (a subfolder root) and the shared refs.
+        for repo in &repos {
+            for (target, mode) in state_targets(repo) {
+                let covered = recursive.iter().any(|r| target.starts_with(r));
+                if !covered && !desired.iter().any(|(p, _)| *p == target) {
+                    desired.push((target, mode));
+                }
             }
         }
         let mut targets = self.targets.lock().expect("watch targets");
@@ -415,22 +437,25 @@ pub fn start_watcher(
         Ok(event) => match relevance(&event) {
             Relevance::Touched => {
                 let (roots, git_dirs) = (seen.roots.read().expect("roots"), seen.git_dirs.read().expect("dirs"));
+                let repos = seen.repos.read().expect("watch repos");
                 let rediscover = event.paths.iter().any(|p| worktree_event(&roots, &git_dirs, p));
+                // A git state change is noticed before the visibility filter: a .git folder is hidden (PRD 8.3).
+                let git = event.paths.iter().any(|p| is_git_state(p, &repos));
                 // The OS still reports events from ignored directories (PRD 8.1); drop them here so a
                 // storm in node_modules or .git never queues anything.
                 let paths = visible_paths(&roots, include_hidden, &ignored, event.paths);
-                if rediscover || !paths.is_empty() {
-                    let _ = tx.send(Batch { paths, rescan: false, rediscover });
+                if rediscover || git || !paths.is_empty() {
+                    let _ = tx.send(Batch { paths, rescan: false, rediscover, git });
                 }
             }
             Relevance::Rescan => {
-                let _ = tx.send(Batch { paths: HashSet::new(), rescan: true, rediscover: true });
+                let _ = tx.send(Batch { paths: HashSet::new(), rescan: true, rediscover: true, git: false });
             }
             Relevance::Ignore => {}
         },
         Err(e) => {
             crate::elog!("warning: watcher error: {}", crate::server::escape_log(&e.to_string()));
-            let _ = tx.send(Batch { paths: HashSet::new(), rescan: true, rediscover: true });
+            let _ = tx.send(Batch { paths: HashSet::new(), rescan: true, rediscover: true, git: false });
         }
     };
     let watcher = notify::RecommendedWatcher::new(
@@ -905,5 +930,105 @@ mod tests {
         assert_eq!(events.try_recv().unwrap(), LiveEvent::Tree);
         let names: Vec<String> = state.tree.read().unwrap().entries.iter().map(|e| e.name.clone()).collect();
         assert!(names.contains(&"b.md".to_string()), "{names:?}");
+    }
+}
+
+/// The git folders of one served repository: `git` is its own git folder (for a linked worktree, the folder
+/// under `worktrees/`), `common` the folder shared by all worktrees (where `refs/` lives).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitDirs {
+    pub git: PathBuf,
+    pub common: PathBuf,
+}
+
+/// Whether a touched path is git state a client must hear about (PRD 8.3): `index`, `HEAD` or `packed-refs` directly
+/// in a git folder, or anything under a `refs` folder of the repository (the shared one, or the git folder's own).
+pub fn is_git_state(path: &Path, repos: &[GitDirs]) -> bool {
+    repos.iter().any(|r| {
+        let direct = path.parent() == Some(r.git.as_path())
+            && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| matches!(n, "index" | "HEAD" | "packed-refs"));
+        direct || path.starts_with(r.git.join("refs")) || path.starts_with(r.common.join("refs"))
+    }) || is_git_state_path(path)
+}
+
+/// The structure of a git folder's state files, for a repository the watcher does not know in advance: a repository
+/// nested in the served tree is found by its `.git` name, since discovery runs only with `--all-worktrees` (PRD 8.3).
+/// `.git/index`, `.git/HEAD`, `.git/packed-refs`, anything under `.git/refs`, and `.git/worktrees/<name>/index|HEAD`.
+fn is_git_state_path(path: &Path) -> bool {
+    let comps: Vec<&str> = path.components().filter_map(|c| c.as_os_str().to_str()).collect();
+    let Some(i) = comps.iter().rposition(|c| *c == ".git") else {
+        return false;
+    };
+    match &comps[i + 1..] {
+        [name] => matches!(*name, "index" | "HEAD" | "packed-refs"),
+        ["refs", ..] => true,
+        ["worktrees", _, name] => matches!(*name, "index" | "HEAD"),
+        _ => false,
+    }
+}
+
+/// The git folders of the repository that `root` belongs to, or `None` when `root` is not in one (or git is slow).
+pub fn repo_git_dirs(root: &Path) -> Option<GitDirs> {
+    let git = crate::info::git_raw(root, &["rev-parse", "--path-format=absolute", "--git-dir"], 4096)?;
+    let common = crate::info::git_raw(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"], 4096)?;
+    Some(GitDirs { git: PathBuf::from(git.trim()), common: PathBuf::from(common.trim()) })
+}
+
+/// The watch targets of one repository's git state (PRD 8.1): its git folder non-recursively (`index`, `HEAD`,
+/// `packed-refs`; `objects/` is never a target) and the shared `refs` folder recursively (branches move there).
+fn state_targets(repo: &GitDirs) -> Vec<(PathBuf, RecursiveMode)> {
+    vec![
+        (repo.git.clone(), RecursiveMode::NonRecursive),
+        (repo.common.join("refs"), RecursiveMode::Recursive),
+    ]
+}
+
+/// The watch targets for the git state of the repository that `root` belongs to (PRD 8.1).
+pub fn git_state_targets(root: &Path) -> Vec<(PathBuf, RecursiveMode)> {
+    repo_git_dirs(root).map(|repo| state_targets(&repo)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod ut59 {
+    use super::*;
+    use crate::testutil::TestDir;
+
+    /// UT-59: exact names only; `objects/` is never a state path; a linked worktree's index and the shared refs count;
+    /// a repository nested in the served tree counts by its `.git` structure, though it is not in `repos`.
+    #[test]
+    fn ut_59_git_state_paths_are_exact_names() {
+        let repos = vec![GitDirs { git: PathBuf::from("/r/.git"), common: PathBuf::from("/r/.git") }];
+        assert!(is_git_state(Path::new("/r/.git/index"), &repos));
+        assert!(is_git_state(Path::new("/r/.git/HEAD"), &repos));
+        assert!(is_git_state(Path::new("/r/.git/packed-refs"), &repos));
+        assert!(is_git_state(Path::new("/r/.git/refs/heads/main"), &repos));
+        assert!(!is_git_state(Path::new("/r/.git/index.lock"), &repos));
+        assert!(!is_git_state(Path::new("/r/.git/objects/ab/cd"), &repos));
+        assert!(is_git_state(Path::new("/served/nested/.git/index"), &repos), "a nested repository");
+        assert!(!is_git_state(Path::new("/served/nested/index"), &repos), "a file named index is not state");
+        let linked = vec![GitDirs { git: PathBuf::from("/c/.git/worktrees/w"), common: PathBuf::from("/c/.git") }];
+        assert!(is_git_state(Path::new("/c/.git/worktrees/w/index"), &linked));
+        assert!(is_git_state(Path::new("/c/.git/refs/heads/x"), &linked));
+    }
+
+    /// UT-59: a served root that is a subfolder of its repository watches the git folder, which is outside the root.
+    #[test]
+    fn ut_59_subfolder_root_watches_its_git_folder() {
+        let dir = TestDir::new("ut59");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git").arg("-C").arg(&dir.path).args(args).status().unwrap()
+        };
+        assert!(git(&["init", "-q"]).success());
+        dir.write("sub/x.md", "x\n");
+        let git_folder = dir.path.canonicalize().unwrap().join(".git");
+        let targets = git_state_targets(&dir.path.join("sub"));
+        assert!(
+            targets.iter().any(|(p, m)| *p == git_folder && *m == RecursiveMode::NonRecursive),
+            "the git folder is watched non-recursively: {targets:?}"
+        );
+        assert!(
+            targets.iter().any(|(p, m)| *p == git_folder.join("refs") && *m == RecursiveMode::Recursive),
+            "refs is watched recursively: {targets:?}"
+        );
     }
 }

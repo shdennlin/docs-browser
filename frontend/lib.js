@@ -103,6 +103,15 @@
     });
   }
 
+  // The tree mark of a file's git state (PRD 7.3): the edit-mark colours, u changed and not staged, s staged,
+  // n new. A clean or unknown file has no class.
+  function treeStateClass(state) {
+    if (state === 'u') return 'git-u';
+    if (state === 's') return 'git-s';
+    if (state === 'n') return 'git-n';
+    return '';
+  }
+
   // ---------------------------------------------------------------- slugs (GitHub style)
   function slugify(text) {
     return String(text).trim().toLowerCase()
@@ -593,7 +602,7 @@
     clampSidebarWidth: clampSidebarWidth, parseStoredWidth: parseStoredWidth,
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,
     queryTokens: queryTokens, fuzzyMatch: fuzzyMatch, fuzzyFiles: fuzzyFiles, collectDirs: collectDirs,
-    formatAgo: formatAgo, blockMark: blockMark, editMarkText: editMarkText, changedLineRuns: changedLineRuns,
+    formatAgo: formatAgo, blockMark: blockMark, editMarkText: editMarkText, changedLineRuns: changedLineRuns, treeStateClass: treeStateClass,
     ext: ext, isMarkdown: isMarkdown, isHtml: isHtml, isSupported: isSupported,
     isImage: isPreviewImage, isPdf: isPdf, isPreviewText: isPreviewText, textLanguage: textLanguage,
     badgeFor: badgeFor,

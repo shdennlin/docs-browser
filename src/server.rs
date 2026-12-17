@@ -271,6 +271,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/version", get(api_version))
         .route("/api/info", get(api_info))
         .route("/api/marks", get(api_marks))
+        .route("/api/status", get(api_status))
         .route("/api/denied", get(api_denied))
         .route("/api/allow", post(api_allow))
         .route("/files/{*path}", get(files))
@@ -431,6 +432,17 @@ async fn api_tree(State(state): State<Arc<AppState>>) -> Response {
             .insert("x-tree-truncated", HeaderValue::from_static("1"));
     }
     resp
+}
+
+/// The git state of each listed file (PRD 11): `{ "<listed path>": "n" | "s" | "u" }`, changed files only. Git is
+/// read with commands that write nothing and run no clean filter (`status.rs`), so this sends no `git` event.
+async fn api_status(State(state): State<Arc<AppState>>) -> Response {
+    let resolver = state.resolver();
+    let tree = state.tree.read().expect("tree lock").clone();
+    match tokio::task::spawn_blocking(move || crate::status::tree_states(&resolver, &tree)).await {
+        Ok(states) => Json(states).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// Created and modified times and git facts for the status bar (PRD 7.3). The path is resolved with the

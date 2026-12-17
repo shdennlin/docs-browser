@@ -58,6 +58,15 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 
 /// Like `git`, but the stdout is returned as it is (NUL-separated lists keep their first and last names).
 pub(crate) fn git_raw(dir: &Path, args: &[&str], limit: u64) -> Option<String> {
+    git_run(dir, args, None, limit)
+}
+
+/// Like `git_raw`, with `input` written to git's stdin (for `hash-object --stdin-paths`).
+pub(crate) fn git_raw_input(dir: &Path, args: &[&str], input: &str, limit: u64) -> Option<String> {
+    git_run(dir, args, Some(input), limit)
+}
+
+fn git_run(dir: &Path, args: &[&str], input: Option<&str>, limit: u64) -> Option<String> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -66,11 +75,19 @@ pub(crate) fn git_raw(dir: &Path, args: &[&str], limit: u64) -> Option<String> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // The input is written by its own thread, so a large input cannot block the output being read.
+    if let (Some(data), Some(mut stdin)) = (input, child.stdin.take()) {
+        let data = data.to_string();
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            let _ = stdin.write_all(data.as_bytes());
+        });
+    }
     // The output is read while git runs. Waiting first would deadlock once git fills the pipe buffer (about
     // 64 KiB): git blocks on the write, the wait times out, and a large answer is lost (measured: a blame of a
     // 1.3 MB file took the full time limit).

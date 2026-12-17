@@ -363,3 +363,12 @@ test('ut_55 viewer fit and zoom', () => {
   assert.deepEqual(L.zoomView({ x: 1, y: 2, s: 3 }, 0, 9, 9), { x: 1, y: 2, s: 3 });
   assert.deepEqual(L.zoomView({ x: 1, y: 2, s: 3 }, -1, 9, 9), { x: 1, y: 2, s: 3 });
 });
+
+// UT-60: a file's tree mark is the edit-mark colour of its git state; a clean or unknown file has none.
+test('ut_60 tree state classes match the edit-mark colours', () => {
+  assert.equal(L.treeStateClass('u'), 'git-u');
+  assert.equal(L.treeStateClass('s'), 'git-s');
+  assert.equal(L.treeStateClass('n'), 'git-n');
+  assert.equal(L.treeStateClass(undefined), '');
+  assert.equal(L.treeStateClass('x'), '');
+});

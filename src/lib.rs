@@ -16,6 +16,7 @@ pub mod marks;
 pub mod resolve;
 pub mod search;
 pub mod server;
+pub mod status;
 pub mod tree;
 pub mod watch;
 pub mod worktrees;

@@ -3,7 +3,7 @@
 // (Node 22 has a global WebSocket and fetch). Usage:
 //   node tests/browser.mjs --base http://127.0.0.1:4100 [--chrome PATH] [--ids AC-04,AC-05] [--verbose]
 // Prints one JSON array of {id, ok, note} on stdout. Chrome runs headless with a throw-away profile.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1021,7 +1021,6 @@ checks['AC-110'] = async (cdp) => {
 
 // ---- AC-112: each changed Markdown block has a bar and a hover (PRD 7.4): a block staged is blue, one not staged
 // is green; an unchanged block with a committed time has the time only; an untracked file is new (state n, AC-135).
-// the margin of changed line numbers (AC-125) is a child of the block: its text is not part of the block's text
 checks['AC-112'] = async (cdp) => {
   const p = await openPage(cdp, null);
   try {
@@ -1030,7 +1029,7 @@ checks['AC-112'] = async (cdp) => {
     await waitFor(() => p.ev("!!document.querySelector('#preview .edit-u')"), 8000, 100);
     const r = await q(`(function () {
       var blocks = Array.prototype.slice.call(document.querySelectorAll('#preview [data-lines]'));
-      var by = function (text) { return blocks.find(function (b) { return (function (x) { var c = x.cloneNode(true); c.querySelectorAll('.edit-margin').forEach(function (m) { m.remove(); }); return c.textContent.trim(); })(b) === text; }); };
+      var by = function (text) { return blocks.find(function (b) { return b.textContent.trim() === text; }); };
       var one = by('one'), two = by('TWO'), three = by('THREE');
       return {
         oneClass: one.className, oneTitle: one.dataset.editText,
@@ -1041,13 +1040,13 @@ checks['AC-112'] = async (cdp) => {
     // hovering the block shows the popover at once (no native tooltip): dispatch the mouseover the browser sends
     // the pointer at (600, 300): the popover sits beside it, inside the window
     await q(`(function () {
-      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return (function (x) { var c = x.cloneNode(true); c.querySelectorAll('.edit-margin').forEach(function (m) { m.remove(); }); return c.textContent.trim(); })(b) === 'TWO'; });
+      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return b.textContent.trim() === 'TWO'; });
       two.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 600, clientY: 300 }));
       return true;
     })()`);
     await sleep(60);
     const pop = await q(`(function () {
-      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return (function (x) { var c = x.cloneNode(true); c.querySelectorAll('.edit-margin').forEach(function (m) { m.remove(); }); return c.textContent.trim(); })(b) === 'TWO'; });
+      var two = Array.prototype.find.call(document.querySelectorAll('#preview [data-lines]'), function (b) { return b.textContent.trim() === 'TWO'; });
       var p = document.getElementById('edit-popover');
       var b = p.getBoundingClientRect();
       return { shown: !p.hidden, text: p.textContent, native: two.hasAttribute('title'), left: b.left, top: b.top, inside: b.left >= 600 && b.top >= 300 && b.right <= innerWidth && b.bottom <= innerHeight };
@@ -1331,7 +1330,7 @@ checks['AC-125'] = async (cdp) => {
       out.blocks = Array.prototype.map.call(document.querySelectorAll('#preview [data-edit-lines]'), function (el) {
         var margin = el.querySelector(':scope > .edit-margin');
         return { lines: el.dataset.editLines, state: el.classList.contains('edit-u') ? 'u' : 's',
-                 margin: margin ? margin.textContent : null };
+                 margin: margin ? Array.prototype.map.call(margin.querySelectorAll('.edit-run'), function (x) { return x.dataset.text; }).join('') : null };
       });
       var plain = document.querySelector('#preview [data-lines="3-3"]');
       out.plainHasLines = !!(plain && plain.hasAttribute('data-edit-lines'));
@@ -2349,7 +2348,7 @@ checks['AC-134'] = async (cdp) => {
       return {
         found: true, cls: b.className, lines: b.dataset.editLines,
         runs: Array.prototype.map.call(b.querySelectorAll(':scope > .edit-margin > .edit-run'), function (r) {
-          return { text: r.textContent, cls: r.className, color: getComputedStyle(r).color };
+          return { text: r.dataset.text, cls: r.className, color: getComputedStyle(r).color };
         })
       };
     })()`);
@@ -2375,7 +2374,7 @@ checks['AC-135'] = async (cdp) => {
         return {
           tag: el.tagName, bar: getComputedStyle(el, '::before').backgroundColor, title: el.dataset.editText,
           runs: Array.prototype.map.call(el.querySelectorAll(':scope > .edit-margin > .edit-run'), function (r) {
-            return { text: r.textContent, color: getComputedStyle(r).color };
+            return { text: r.dataset.text, color: getComputedStyle(r).color };
           })
         };
       });
@@ -2393,6 +2392,88 @@ checks['AC-135'] = async (cdp) => {
     const ignored = await q("fetch('/api/marks?path=repo-demo/ignored.md').then(function (x) { return x.status })");
     const ok = mdOk && rowsOk && api.status === 200 && /^n+$/.test(api.states) && ignored === 404;
     return [ok, JSON.stringify({ md, rows, api, ignored })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-136: the margin numbers of changed blocks are not part of their text (PRD 7.4): the runs are empty and the
+// number is in data-text (drawn by CSS), so a block's textContent, the selection, a heading and its outline have none.
+checks['AC-136'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=repo-demo/blocks.md'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('#preview .edit-u[data-edit-lines]')"), 8000, 100);
+    const r = await q(`(function () {
+      var blocks = Array.prototype.map.call(document.querySelectorAll('#preview [data-edit-lines]'), function (el) {
+        var runs = Array.prototype.slice.call(el.querySelectorAll(':scope > .edit-margin > .edit-run'));
+        var clone = el.cloneNode(true);
+        Array.prototype.forEach.call(clone.querySelectorAll('.edit-margin'), function (m) { m.remove(); });
+        var selectText = function () {
+          var rg = document.createRange(); rg.selectNodeContents(el);
+          var sel = getSelection(); sel.removeAllRanges(); sel.addRange(rg);
+          var s = sel.toString(); sel.removeAllRanges(); return s;
+        };
+        var withMargin = selectText();
+        var m = el.querySelector(':scope > .edit-margin');
+        if (m) m.remove();
+        var withoutMargin = selectText();
+        if (m) el.appendChild(m);
+        return {
+          tag: el.tagName,
+          runs: runs.length,
+          runsEmpty: runs.length > 0 && runs.every(function (x) { return x.textContent === ''; }),
+          numbers: runs.map(function (x) { return x.dataset.text; }).join(','),
+          textClean: el.textContent === clone.textContent,
+          selectedClean: withMargin === withoutMargin
+        };
+      });
+      var h2 = document.querySelector('#preview h2');
+      var outline = Array.prototype.map.call(document.querySelectorAll('#outline a, .outline a, [class*=outline] a'), function (a) { return a.textContent.trim(); });
+      return { blocks: blocks, heading: h2 ? h2.textContent : null, outline: outline };
+    })()`);
+    const ok = r.blocks.length === 6 && r.blocks.every(function (b) { return b.runs === 1 && b.runsEmpty && b.numbers && b.textClean && b.selectedClean; })
+      && r.heading === 'LAST' && r.outline.indexOf('LAST') >= 0;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
+// ---- AC-138: an open file is re-rendered when the git state changes (PRD 8.3): staging a changed file turns its
+// bar from not staged (green) into staged (blue) without a reload.
+checks['AC-138'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=repo-demo/live.md'); await p.ready();
+    const before = await waitFor(() => p.ev("!!document.querySelector('#preview .edit-u')"), 8000, 100);
+    execFileSync('git', ['-C', fx('repo-demo'), 'add', 'live.md']);
+    const after = await waitFor(() => p.ev("!!document.querySelector('#preview .edit-s') && !document.querySelector('#preview .edit-u')"), 4000, 100);
+    const reloads = await q("performance.getEntriesByType('navigation').length");
+    return [before === true && after === true && reloads === 1, JSON.stringify({ before, after, reloads })];
+  } finally { await p.close(); }
+};
+
+// ---- AC-139: the file tree marks each changed file with its git state (PRD 7.3, 11); a clean or ignored file has none.
+checks['AC-139'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/'); await p.ready();
+    // the states arrive after the tree: wait for the first mark, not just for the row
+    await waitFor(() => p.ev("!!document.querySelector('#tree a[data-path=\"repo-demo/events.jsonl\"].git-u')"), 8000, 100);
+    const r = await q(`(function () {
+      var cls = function (path) {
+        var a = document.querySelector('#tree a[data-path="' + path + '"]');
+        if (!a) return 'MISSING';
+        return Array.prototype.filter.call(a.classList, function (c) { return ['git-u', 'git-s', 'git-n'].indexOf(c) >= 0; }).join(' ');
+      };
+      return { events: cls('repo-demo/events.jsonl'), sheet: cls('repo-demo/sheet.csv'), bmd: cls('repo-demo/b.md'),
+               amd: cls('repo-demo/a.md'), ignored: cls('repo-demo/ignored.md') };
+    })()`);
+    const api = await q("fetch('/api/status').then(function (x) { return x.json(); })");
+    const ok = r.events === 'git-u' && r.sheet === 'git-s' && r.bmd === 'git-n' && r.amd === '' && r.ignored === ''
+      && api['repo-demo/events.jsonl'] === 'u' && api['repo-demo/sheet.csv'] === 's' && api['repo-demo/b.md'] === 'n'
+      && !('repo-demo/a.md' in api) && !('repo-demo/ignored.md' in api);
+    return [ok, JSON.stringify({ ...r, api: { events: api['repo-demo/events.jsonl'], sheet: api['repo-demo/sheet.csv'], b: api['repo-demo/b.md'] } })];
   } finally { await p.close(); }
 };
 
