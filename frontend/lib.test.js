@@ -2,6 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const L = require('./lib.js');
+const fs = require('node:fs');
+const path = require('node:path');
 
 test('ut_28 media types and tree badges', () => {
   assert.equal(L.isImage('docs/pic.PNG'), true);
@@ -371,4 +373,12 @@ test('ut_60 tree state classes match the edit-mark colours', () => {
   assert.equal(L.treeStateClass('n'), 'git-n');
   assert.equal(L.treeStateClass(undefined), '');
   assert.equal(L.treeStateClass('x'), '');
+});
+
+// UT-61: the virtual text window keeps the reader's scroll position: the browser's scroll anchoring must not move it.
+test('ut_61 text previews set overflow-anchor none', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
+  const rule = css.match(/\.text-preview\s*\{[^}]*\}/);
+  assert.ok(rule, 'a .text-preview rule exists');
+  assert.match(rule[0], /overflow-anchor:\s*none/);
 });

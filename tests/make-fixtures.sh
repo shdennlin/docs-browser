@@ -400,6 +400,18 @@ EOF
   )
 fi
 
+# A YAML file of 400 lines, every 37th one long enough to wrap (PRD 7.4, AC-140): the scroll position of the
+# virtual text window must follow the reader exactly.
+python3 - <<'PY'
+lines = []
+for i in range(400):
+    if i % 37 == 0:
+        lines.append(f"long_{i}: " + ("lorem ipsum dolor sit amet " * 12).strip())
+    else:
+        lines.append(f"key_{i}: value_{i}")
+open("docs/long-wrap.yaml", "w").write("\n".join(lines) + "\n")
+PY
+
 # A deep file with long folder names and enough lines to scroll: the path bar (AC-127) shortens its folders.
 mkdir -p docs/path-bar/a-folder-with-a-long-label/another-long-folder-label-for-the-check/short
 { echo "# Long path"; for i in $(seq 1 120); do echo "Line $i of the long path check."; echo; done; } \

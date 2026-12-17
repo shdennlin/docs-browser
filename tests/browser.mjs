@@ -2477,6 +2477,29 @@ checks['AC-139'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-140: a text preview's scroll position is exact (PRD 7.4): 25 px steps move the page by 25 px each; the
+// browser's scroll anchoring must not jump it when the virtual window changes the spaces.
+checks['AC-140'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    const q = (e) => p.ev(e);
+    await p.goto('/?file=docs/long-wrap.yaml'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('.text-preview .tl')"), 8000, 100);
+    const r = await q(`(async function () {
+      var main = document.getElementById('main');
+      var frame = function () { return new Promise(function (res) { requestAnimationFrame(function () { setTimeout(res, 30); }); }); };
+      main.scrollTop = 0; await frame();
+      var seq = [];
+      for (var i = 0; i < 60; i++) { main.scrollTop += 25; await frame(); seq.push(main.scrollTop); }
+      var steps = []; for (var j = 1; j < seq.length; j++) steps.push(seq[j] - seq[j - 1]);
+      var biggest = Math.max.apply(null, steps.map(Math.abs));
+      return { final: seq[seq.length - 1], biggestStep: biggest };
+    })()`);
+    const ok = r.final === 1500 && r.biggestStep <= 26;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
 const wanted = IDS.length ? IDS : Object.keys(checks);
 const out = [];
 let browser;

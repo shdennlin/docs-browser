@@ -428,6 +428,9 @@ body.fullwidth #preview { max-width: none; }
 #quick kbd { display: inline-block; min-width: 1.5em; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--control-bg); color: var(--fg); font: 12px ui-monospace, Menlo, monospace; text-align: center; }
 
 /* edit marks on text previews (PRD 7.4): a bar at the left of each changed line; CSV rows get a bar on their number */
+/* the virtual window changes the height of its spaces as it moves; the browser's scroll anchoring would then
+   move the scroll position (PRD 7.4, AC-140): the reader's scroll stays exact */
+.text-preview { overflow-anchor: none; }
 .text-preview .tl { position: relative; display: flex; }
 .text-preview .tn { flex: none; min-width: 3.5em; padding: 0 10px 0 8px; text-align: right; color: var(--muted); user-select: none; }
 .text-preview .tc { white-space: pre; }
