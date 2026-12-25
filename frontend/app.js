@@ -9,6 +9,8 @@
 
   var state = {
     missing: false,
+    rendered: null, // { path, text } of the Markdown page on screen, or null (PRD 8.4)
+    reuse: null,    // the rendered page the running live re-render may keep
     gitStates: {}, // listed path -> 'u' | 's' | 'n' from /api/status (PRD 7.3, 11)
     tree: [],
     treePaths: new Set(),
@@ -190,6 +192,7 @@
   }
 
   function showState(text) {
+    state.rendered = null;
     clear(els.preview);
     var div = document.createElement('div');
     div.className = 'state';
@@ -728,6 +731,13 @@
     var decoded = L.decodeMarkdownBytes(await res.arrayBuffer());
     if (token !== state.token) return;
     if (decoded.invalid) banner('File contained invalid UTF-8');
+    if (L.canReuse(state.reuse, path, decoded.text)) {
+      // Nothing the page shows has changed (a touch, or a git event): keep it, only the marks and dead links follow.
+      state.rendered = state.reuse;
+      markDeadLinks();
+      await refreshEditMarks(path, token);
+      return;
+    }
     els.preview.classList.remove('wide');
     els.preview.innerHTML = md.render(decoded.text, {
       path: path,
@@ -741,10 +751,33 @@
     await waitForImages(els.preview, 3000);
     if (token !== state.token) return;
     scrollToHash(hash);
-    applyEditMarks(path, token, Array.prototype.map.call(els.preview.querySelectorAll('[data-lines]'), function (el) {
+    state.rendered = { path: path, text: decoded.text };
+    applyEditMarks(path, token, markdownBlocks(), true); // not awaited: the marks come after the page
+  }
+
+  function markdownBlocks() {
+    return Array.prototype.map.call(els.preview.querySelectorAll('[data-lines]'), function (el) {
       var r = el.dataset.lines.split('-');
       return { el: el, start: Number(r[0]), end: Number(r[1]) };
-    }), true); // not awaited: the marks come after the page
+    });
+  }
+
+  // The marks of a page that stays on screen: read them first, then clear and set them in one step, so the
+  // bars never disappear for a moment (PRD 8.4).
+  async function refreshEditMarks(path, token) {
+    var marks = await fetchMarks(path, token);
+    if (token !== state.token) return;
+    var items = markdownBlocks();
+    items.forEach(function (it) {
+      it.el.classList.remove('edit-u', 'edit-s', 'edit-n', 'edit-joined');
+      it.el.style.removeProperty('--edit-gap');
+      delete it.el.dataset.editText;
+      delete it.el.dataset.editLines;
+      Array.prototype.forEach.call(it.el.querySelectorAll(':scope > .edit-margin'), function (m) { m.remove(); });
+    });
+    if (!marks) return;
+    markItems(marks, items, true);
+    joinEditBars(items);
   }
 
   // Edit marks (PRD 7.4): a bar on each changed block (green: not staged, blue: staged) and, on hover, the
@@ -1397,6 +1430,21 @@
     }
   }
 
+  // Holds the preview at its current height, or lets it go. The page's scroll height is the measure, not the
+  // preview's own: with a minimum height the last block's bottom margin no longer sticks out of the preview, and
+  // the page would be that margin (14 px) shorter (PRD 8.4).
+  function holdPreviewHeight(on) {
+    var pv = els.preview;
+    pv.style.minHeight = '';
+    if (!on) return;
+    var main = $('#main');
+    var before = main.scrollHeight;
+    var h = Math.ceil(pv.getBoundingClientRect().height);
+    pv.style.minHeight = h + 'px';
+    var lost = before - main.scrollHeight;
+    if (lost > 0) pv.style.minHeight = (h + lost) + 'px';
+  }
+
   async function showFile(path, hash, opts) {
     var keepScroll = !!(opts && opts.keepScroll);
     var savedScroll = $('#main').scrollTop;
@@ -1405,6 +1453,11 @@
       adoptTab(path);
     }
     var token = ++state.token;
+    // A live re-render keeps the preview's height until the new page is built, so Mermaid blocks and images
+    // that load late never make the page shorter than the reader's position (PRD 8.4).
+    holdPreviewHeight(keepScroll);
+    state.reuse = keepScroll && opts.reuse ? state.rendered : null;
+    state.rendered = null;
     document.body.dataset.state = 'rendering';
     clear(els.banners);
     state.missing = false;
@@ -1435,6 +1488,7 @@
       if (token === state.token) showState('Could not load the file: ' + (e && e.message ? e.message : e));
     }
     if (token === state.token) {
+      els.preview.style.minHeight = '';
       if (keepScroll) $('#main').scrollTop = savedScroll;
       else if (opts && typeof opts.scroll === 'number' && !hash) $('#main').scrollTop = opts.scroll;
       setReady();
@@ -1646,9 +1700,11 @@
     el.hidden = !text;
   }
 
-  function reloadCurrent() {
+  // `opts.reuse`: a Markdown page whose text did not change stays as it is (PRD 8.4). Only live events ask for it;
+  // a theme change or a resync draws the page again.
+  function reloadCurrent(opts) {
     if (!state.current) return Promise.resolve();
-    return showFile(state.current, '', { keepScroll: true });
+    return showFile(state.current, '', { keepScroll: true, reuse: !!(opts && opts.reuse) });
   }
 
   // A burst of saves re-renders once: trailing 250 ms debounce, but never wait more than 1 s.
@@ -1664,7 +1720,7 @@
         return;
       }
       live.pendingSince = 0;
-      reloadCurrent();
+      reloadCurrent({ reuse: true });
     }, wait);
   }
 
@@ -1717,7 +1773,7 @@
   }
 
   function resync() {
-    return loadTree().then(reloadCurrent).catch(function () { /* the next event retries */ });
+    return loadTree().then(function () { return reloadCurrent(); }).catch(function () { /* the next event retries */ });
   }
 
   function handleLive(ev) {
@@ -1755,7 +1811,11 @@
         // The index, HEAD or refs changed (a stage or a commit): the open file's marks and info may be stale (PRD 8.3),
         // and the tree's states too.
         scheduleStatus();
-        if (current && !state.missing) scheduleReload();
+        if (current && !state.missing) {
+          // HTML, image and PDF previews show no git state: they are not reloaded (PRD 8.4), only the file info is.
+          if (L.isImage(current) || L.isPdf(current) || (L.isHtml(current) && !L.isPreviewText(current))) loadInfo(current, state.token);
+          else scheduleReload();
+        }
         break;
       case 'denied': showAllowPrompt(ev.path); break;
       case 'resync': resync(); break;

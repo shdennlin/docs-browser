@@ -382,3 +382,14 @@ test('ut_61 text previews set overflow-anchor none', () => {
   assert.ok(rule, 'a .text-preview rule exists');
   assert.match(rule[0], /overflow-anchor:\s*none/);
 });
+
+// UT-62 (PRD 8.4): a rendered page is kept only when the path and the text are the same.
+test('ut_62 canReuse is true only for the same path and the same text', () => {
+  const rendered = { path: 'a.md', text: '# A\n' };
+  assert.equal(L.canReuse(rendered, 'a.md', '# A\n'), true);
+  assert.equal(L.canReuse(rendered, 'b.md', '# A\n'), false);
+  assert.equal(L.canReuse(rendered, 'a.md', '# A\nmore\n'), false);
+  assert.equal(L.canReuse(null, 'a.md', '# A\n'), false);
+  assert.equal(L.canReuse(undefined, 'a.md', ''), false);
+  assert.equal(L.canReuse({ path: 'a.md', text: '' }, 'a.md', ''), true);
+});

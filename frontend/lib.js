@@ -27,6 +27,10 @@
   }
 
   function inList(list, value) { return list.indexOf(value) !== -1; }
+  // PRD 8.4: a rendered page is kept, not drawn again, when the path and the text are the same.
+  function canReuse(rendered, path, text) {
+    return !!rendered && rendered.path === path && rendered.text === text;
+  }
   function isMarkdown(path) { return inList(MARKDOWN, ext(path)); }
   function isHtml(path) { return inList(HTML, ext(path)); }
   function isSupported(path) { return inList(SUPPORTED, ext(path)); }
@@ -603,7 +607,7 @@
     parseColor: parseColor, contrastRatio: contrastRatio, pickTextColor: pickTextColor,
     queryTokens: queryTokens, fuzzyMatch: fuzzyMatch, fuzzyFiles: fuzzyFiles, collectDirs: collectDirs,
     formatAgo: formatAgo, blockMark: blockMark, editMarkText: editMarkText, changedLineRuns: changedLineRuns, treeStateClass: treeStateClass,
-    ext: ext, isMarkdown: isMarkdown, isHtml: isHtml, isSupported: isSupported,
+    ext: ext, canReuse: canReuse, isMarkdown: isMarkdown, isHtml: isHtml, isSupported: isSupported,
     isImage: isPreviewImage, isPdf: isPdf, isPreviewText: isPreviewText, textLanguage: textLanguage,
     badgeFor: badgeFor,
     slugify: slugify, makeSlugger: makeSlugger,

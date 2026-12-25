@@ -2452,6 +2452,78 @@ checks['AC-138'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-141, AC-142, AC-143: a git change must not redraw the open file (PRD 8.4). The recording notes the scroll
+// position and the height of the page on every frame; a page that is replaced and shrinks (its Mermaid blocks)
+// shows up as a lower scrollHeight and a moved scrollTop.
+const REC_START = `(function () {
+  var main = document.getElementById('main');
+  window.__rec = []; window.__recOn = true;
+  (function tick() { if (!window.__recOn) return; window.__rec.push([main.scrollTop, main.scrollHeight]); requestAnimationFrame(tick); })();
+  return true;
+})()`;
+const REC_STOP = `(function () {
+  window.__recOn = false;
+  var r = window.__rec, tops = r.map(function (x) { return x[0]; }), hs = r.map(function (x) { return x[1]; });
+  return { frames: r.length, firstTop: tops[0], minTop: Math.min.apply(null, tops), maxTop: Math.max.apply(null, tops),
+           firstH: hs[0], minH: Math.min.apply(null, hs) };
+})()`;
+const gitRefPair = async () => {
+  execFileSync('git', ['-C', fx('repo-demo'), 'update-ref', 'refs/heads/flick-test', 'HEAD']);
+  await sleep(1500);
+  execFileSync('git', ['-C', fx('repo-demo'), 'update-ref', '-d', 'refs/heads/flick-test']);
+  await sleep(1500);
+};
+const openLongMermaid = async (p) => {
+  await p.goto('/?file=repo-demo/long-mermaid.md'); await p.ready();
+  await waitFor(() => p.ev("document.querySelectorAll('#preview .mermaid svg').length >= 4"), 15000, 100);
+  await p.ev("(function(){ var m = document.getElementById('main'); m.scrollTop = m.scrollHeight - m.clientHeight - 200; window.__h1 = document.querySelector('#preview h1'); return true; })()");
+  await sleep(500);
+};
+
+checks['AC-141'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    await openLongMermaid(p);
+    await p.ev(REC_START);
+    await gitRefPair();
+    const r = await p.ev(REC_STOP);
+    const same = await p.ev("window.__h1 === document.querySelector('#preview h1') && document.body.contains(window.__h1)");
+    const ok = same === true && r.frames > 20 && r.minH === r.firstH && r.minTop === r.firstTop && r.maxTop === r.firstTop;
+    return [ok, JSON.stringify({ same, ...r })];
+  } finally { await p.close(); }
+};
+
+checks['AC-142'] = async (cdp) => {
+  const file = fx('repo-demo/long-mermaid.md');
+  const original = readFileSync(file, 'utf8');
+  const p = await openPage(cdp, null);
+  try {
+    await openLongMermaid(p);
+    await p.ev(REC_START);
+    writeFileSync(file, original + '\nAC142 NEW LINE\n');
+    await sleep(2500);
+    const r = await p.ev(REC_STOP);
+    const shown = await p.ev("document.getElementById('preview').textContent.indexOf('AC142 NEW LINE') >= 0");
+    const minHeight = await p.ev("document.getElementById('preview').style.minHeight");
+    const replaced = await p.ev("window.__h1 !== document.querySelector('#preview h1')");
+    const ok = shown === true && replaced === true && minHeight === '' && r.frames > 20
+      && r.minH >= r.firstH - 2 && r.minTop === r.firstTop && r.maxTop === r.firstTop;
+    return [ok, JSON.stringify({ shown, replaced, minHeight, ...r })];
+  } finally { writeFileSync(file, original); await p.close(); }
+};
+
+checks['AC-143'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    await p.goto('/?file=repo-demo/page.html'); await p.ready();
+    await waitFor(() => p.ev("!!document.querySelector('iframe.html-frame')"), 8000, 50);
+    await p.ev("window.__frame = document.querySelector('iframe.html-frame'); window.__loads = 0; window.__frame.addEventListener('load', function () { window.__loads++; }); true");
+    await gitRefPair();
+    const r = await p.ev("({ same: window.__frame === document.querySelector('iframe.html-frame') && document.body.contains(window.__frame), loads: window.__loads })");
+    return [r.same === true && r.loads === 0, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
 // ---- AC-139: the file tree marks each changed file with its git state (PRD 7.3, 11); a clean or ignored file has none.
 checks['AC-139'] = async (cdp) => {
   const p = await openPage(cdp, null);

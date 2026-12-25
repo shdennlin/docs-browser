@@ -397,6 +397,21 @@ graph TD
 
 ## LAST
 EOF
+    # A long page with Mermaid blocks (AC-141, AC-142: a re-render must not shrink it) and an HTML page (AC-143),
+    # both committed, so nothing changes their git state.
+    python3 - <<'PY'
+parts = ["# Long mermaid page\n"]
+for i in range(48):
+    parts.append(f"## Section {i}\n\n" + ("Paragraph %d lorem ipsum dolor sit amet. " % i) * 14 + "\n")
+    if i % 12 == 5:
+        parts.append("```mermaid\ngraph TD\n  A%d --> B%d\n  B%d --> C%d\n```\n" % (i, i, i, i))
+open("long-mermaid.md", "w").write("\n".join(parts))
+open("page.html", "w").write("<!doctype html><title>page</title><body>" + "".join("<p style='height:60px'>row %d</p>" % i for i in range(120)) + "</body>")
+PY
+    git add long-mermaid.md page.html
+    GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid \
+      GIT_AUTHOR_DATE='2024-01-02T03:04:05Z' GIT_COMMITTER_DATE='2024-01-02T03:04:05Z' \
+      git -c commit.gpgsign=false commit -q -m 'add the long page and the html page' -- long-mermaid.md page.html
   )
 fi
 
