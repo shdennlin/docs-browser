@@ -169,8 +169,9 @@ async function openPage(cdp, url, { waitReady = true, base = BASE, fakeEventSour
     async mouse(type, x, y, extra = {}) {
       await s('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...extra });
     },
-    async key(key, code, vk, modifiers = 0) {
-      await s('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, modifiers });
+    // `text` is what the key types; without it the page gets the key events but no character is inserted.
+    async key(key, code, vk, modifiers = 0, text = undefined) {
+      await s('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, modifiers, text });
       await s('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, modifiers });
     },
     async ready(timeout = 10000) {
@@ -1236,7 +1237,7 @@ checks['AC-119'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
-// ---- AC-124: Cmd/Ctrl K opens quick open; fuzzy matches; Enter opens here, Shift Enter in a new tab (PRD 7.5).
+// ---- AC-124: Cmd/Ctrl K or p opens quick open; fuzzy matches; Enter opens here, Shift Enter in a new tab (PRD 7.5).
 checks['AC-124'] = async (cdp) => {
   const p = await openPage(cdp, null);
   try {
@@ -1276,7 +1277,15 @@ checks['AC-124'] = async (cdp) => {
     await p.key('k', 'KeyK', 75, 4); await sleep(60);
     await p.key('Escape', 'Escape', 27); await sleep(60);
     r.escClosed = await q("document.getElementById('quick').hidden");
-    const ok = r.opened === true && r.emptyHint === 0 && r.first === 'docs/code.md' && (r.n < 2 || r.down !== r.first) && r.up === r.first
+    // p opens the box too, and is not typed into it; inside the box p is a letter
+    await q("document.activeElement && document.activeElement.blur(); true");
+    await p.key('p', 'KeyP', 80, 0, 'p'); await sleep(60);
+    r.pOpened = await open();
+    r.pValue = await q("document.getElementById('quick-input').value");
+    await p.key('p', 'KeyP', 80, 0, 'p'); await sleep(60);
+    r.pInBox = await q("({open:!document.getElementById('quick').hidden,value:document.getElementById('quick-input').value})");
+    await p.key('Escape', 'Escape', 27); await sleep(60);
+    const ok = r.pOpened === true && r.pValue === '' && r.pInBox.open === true && r.pInBox.value === 'p' && r.opened === true && r.emptyHint === 0 && r.first === 'docs/code.md' && (r.n < 2 || r.down !== r.first) && r.up === r.first
       && r.shiftClosed === true && r.tabsAfterShift === 2 && r.fileAfterShift === 'docs/code.md'
       && r.tabsAfterEnter === 2 && r.fileAfterEnter === 'docs/outline.md' && r.escClosed === true;
     return [ok, JSON.stringify(r)];
@@ -2257,11 +2266,16 @@ checks['AC-82'] = async (cdp) => {
     await q("document.activeElement && document.activeElement.blur(); true");
     await p.key('k', 'KeyK', 75, 2); r.ctrlK = await focused();                // Control K
     await p.key('Escape', 'Escape', 27); await sleep(50);
+    await q("document.activeElement && document.activeElement.blur(); true");
+    await p.key('p', 'KeyP', 80); r.p = await focused();                       // p, for a browser that keeps Command K
+    await p.key('Escape', 'Escape', 27); await sleep(50);
+    await q("document.activeElement && document.activeElement.blur(); true");
     await p.key('/', 'Slash', 191); r.slash2 = await focused();               // / focuses the list's search
     // typing in the box does not trigger single keys
     const bg0 = await q("getComputedStyle(document.body).backgroundColor");
     await p.key('d', 'KeyD', 68);
     r.typingSafe = (await q("getComputedStyle(document.body).backgroundColor")) === bg0;
+    await p.key('p', 'KeyP', 80); r.pInSearch = await q("document.getElementById('quick').hidden");
     await q("document.activeElement.blur(); true");
     // scrolling
     await p.key('j', 'KeyJ', 74); await sleep(80); r.j = await top();
@@ -2288,8 +2302,10 @@ checks['AC-82'] = async (cdp) => {
     await p.key('?', 'Slash', 191, 8); await sleep(100);
     r.help = await q("({open:!document.getElementById('shortcuts').hidden,rows:document.querySelectorAll('#shortcuts-table tr').length})");
     const t0 = await top(); await p.key('j', 'KeyJ', 74); await sleep(80); r.ignoredWhileOpen = (await top()) === t0;
+    await p.key('p', 'KeyP', 80); r.pIgnored = await q("document.getElementById('quick').hidden");
     await p.key('Escape', 'Escape', 27); await sleep(100); r.helpClosed = await q("document.getElementById('shortcuts').hidden");
-    const ok = r.slash === 'search' && r.cmdK === 'quick-input' && r.ctrlK === 'quick-input' && r.typingSafe === true
+    const ok = r.slash === 'search' && r.cmdK === 'quick-input' && r.ctrlK === 'quick-input' && r.p === 'quick-input'
+      && r.typingSafe === true && r.pInSearch === true && r.pIgnored === true
       && r.j === 80 && r.j2 === 160 && r.k === 80 && r.G === true && r.g === 0
       && r.o1 === 'true' && r.o2 === 'false' && r.dark === 'rgb(40, 42, 54)' && r.light === 'rgb(255, 255, 255)'
       && r.copied.length === 1 && r.copied[0] === 'outline.md'

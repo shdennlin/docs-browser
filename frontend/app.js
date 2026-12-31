@@ -2456,6 +2456,7 @@
       case 'q': closeTab(state.active); break; // as Alt W: a pinned tab stays
       case 'g': main.scrollTop = 0; break;
       case 'G': scrollToEnd(); break;
+      case 'p': openQuick(); break; // as Cmd/Ctrl K, which some browsers keep for themselves
       case 'o': setPinned(!outlineWrap.classList.contains('pinned'), true); break;
       case 'd': switchTheme(effectiveDark() ? 'light' : 'dark', true); break;
       case 'c': if (state.current) copyChosen('name'); break;
