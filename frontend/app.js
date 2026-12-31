@@ -901,6 +901,7 @@
       img.src = url + '?v=' + Date.now(); // a file changed on disk shows its new picture
       els.preview.appendChild(img);
       markZoomable();
+      await waitForImages(els.preview, 3000); // its height is needed to put the scroll position back
     }
   }
 
@@ -1023,6 +1024,7 @@
       bar.appendChild(note);
     }
     show(parsed.ok ? jsonViewChoice : 'text');
+    find.jsonRun = runFind; // restorePlace
   }
 
   // The path of a result opens: each folder on it builds and opens, and the value is shown and flashed.
@@ -1149,6 +1151,7 @@
         built = true;
         addPage();
       };
+      d.jtShown = function () { return shown; };
       // Loads the next page; true while more children remain.
       d.jtMore = function () {
         d.jtFill();
@@ -1430,6 +1433,72 @@
     }
   }
 
+  // The reader's place in the preview (PRD 8.4). Drawing a file again replaces every element of the preview, so
+  // whatever an element holds itself is taken before and put back after, for all file types in one spot: what is
+  // scrolled (the page, and any element in the preview such as a CSV table or a wide code block), the opened nodes
+  // of a JSON tree and its search. An HTML page is in a frame of its own origin and does this itself (frameScroll).
+  // Edit marks add their classes after the page is drawn, so they do not count.
+  function scrollKind(el) {
+    return el.tagName + '.' + Array.prototype.filter.call(el.classList, function (c) { return c.indexOf('edit-') !== 0; }).join('.');
+  }
+  function takePlace() {
+    var place = { main: $('#main').scrollTop, scrolled: [], tree: null, find: null };
+    var kinds = {};
+    Array.prototype.forEach.call(els.preview.querySelectorAll('*'), function (el) {
+      var kind = scrollKind(el);
+      var nth = kinds[kind] = (kinds[kind] || 0) + 1;
+      if (el.scrollTop || el.scrollLeft) place.scrolled.push({ kind: kind, nth: nth, top: el.scrollTop, left: el.scrollLeft });
+    });
+    place.scrolled.forEach(function (p) { p.of = kinds[p.kind]; });
+    var root = els.preview.querySelector('.jt > details');
+    if (root) place.tree = takeJsonNode(root);
+    var find = els.preview.querySelector('.json-find');
+    if (find && (find.value || find === document.activeElement)) {
+      place.find = { value: find.value, focused: find === document.activeElement, start: find.selectionStart, end: find.selectionEnd };
+    }
+    return place;
+  }
+  function restorePlace(place) {
+    var root = els.preview.querySelector('.jt > details');
+    if (root && place.tree) restoreJsonNode(root, place.tree);
+    var find = els.preview.querySelector('.json-find');
+    if (find && !find.disabled && place.find) {
+      find.value = place.find.value;
+      find.jsonRun(find.value);
+      if (place.find.focused) { find.focus({ preventScroll: true }); find.setSelectionRange(place.find.start, place.find.end); }
+    }
+    if (place.scrolled.length) {
+      var byKind = {};
+      Array.prototype.forEach.call(els.preview.querySelectorAll('*'), function (el) {
+        var kind = scrollKind(el);
+        (byKind[kind] = byKind[kind] || []).push(el);
+      });
+      place.scrolled.forEach(function (p) {
+        var same = byKind[p.kind] || [];
+        if (same.length !== p.of) return; // one was added or removed: which one was scrolled is not known
+        same[p.nth - 1].scrollTop = p.top;
+        same[p.nth - 1].scrollLeft = p.left;
+      });
+    }
+    $('#main').scrollTop = place.main; // last: the parts above give the page its height
+  }
+  // A node of the JSON tree whose children were built: whether it is open, how many are shown, and those below it.
+  function takeJsonNode(node) {
+    var kept = { open: node.open, shown: node.jtShown(), nodes: {} };
+    Array.prototype.forEach.call(node.children, function (c) {
+      if (c.tagName === 'DETAILS' && c.jtShown()) kept.nodes[c.jtKey] = takeJsonNode(c);
+    });
+    return kept;
+  }
+  function restoreJsonNode(node, kept) {
+    if (kept.shown) node.jtFill();
+    while (node.jtShown() < kept.shown && node.jtMore()) { /* the pages the reader had loaded */ }
+    node.open = kept.open;
+    Array.prototype.forEach.call(node.children, function (c) {
+      if (c.tagName === 'DETAILS' && Object.prototype.hasOwnProperty.call(kept.nodes, c.jtKey)) restoreJsonNode(c, kept.nodes[c.jtKey]);
+    });
+  }
+
   // Holds the preview at its current height, or lets it go. The page's scroll height is the measure, not the
   // preview's own: with a minimum height the last block's bottom margin no longer sticks out of the preview, and
   // the page would be that margin (14 px) shorter (PRD 8.4).
@@ -1448,6 +1517,8 @@
   async function showFile(path, hash, opts) {
     var keepScroll = !!(opts && opts.keepScroll);
     var savedScroll = $('#main').scrollTop;
+    // Kept until the file is drawn: it may be missing or unreadable for a moment while it is saved.
+    state.place = keepScroll ? state.place || takePlace() : null;
     if (!keepScroll) {
       if (state.active >= 0 && state.tabs[state.active]) state.tabs[state.active].scroll = savedScroll;
       adoptTab(path);
@@ -1490,7 +1561,9 @@
     }
     if (token === state.token) {
       els.preview.style.minHeight = '';
-      if (keepScroll) $('#main').scrollTop = savedScroll;
+      if (keepScroll) {
+        if (!els.preview.querySelector(':scope > .state')) { restorePlace(state.place); state.place = null; }
+      }
       else if (opts && typeof opts.scroll === 'number' && !hash) $('#main').scrollTop = opts.scroll;
       setReady();
     }
@@ -1808,6 +1881,7 @@
           live.pendingSince = 0;
           state.token++;
           state.missing = true;
+          state.place = state.place || takePlace(); // it may come back (a save that removes the file first)
           showState('File no longer exists');
           setReady();
         }

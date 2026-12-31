@@ -7,6 +7,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
@@ -2588,6 +2589,116 @@ checks['AC-144'] = async (cdp) => {
       && r.scripts === 1 && r.pageMessages === 0 && r.direct === true && r.again === 0;
     return [ok, JSON.stringify(r)];
   } finally { await p.close(); }
+};
+
+// ---- AC-145: every previewed type keeps the reader's place when the open file is drawn again (PRD 8.4): after an
+// edit, a git event, and a save that removes the file and writes it again. A type that the tree lists must be in
+// KEEP_PLACE (or stand for another one there), so a new type cannot be added without this check.
+const tallPng = (shade) => {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const n = Buffer.alloc(4); n.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([n, body, crc]);
+  };
+  const h = 4000 + shade; // the height tells the versions apart
+  const head = Buffer.alloc(13); head.writeUInt32BE(40, 0); head.writeUInt32BE(h, 4); head[8] = 8;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.alloc(41 * h, 120))), chunk('IEND', Buffer.alloc(0))]);
+};
+const lines = (n, fn) => Array.from({ length: n }, (_, i) => fn(i)).join('\n') + '\n';
+const MAIN = "document.getElementById('main')";
+const hasText = (v) => `document.getElementById('preview').textContent.includes('version-${v}')`;
+const KEEP_PLACE = {
+  md: {
+    make: (v) => `# version-${v}\n\n\`\`\`\n${'wide '.repeat(200)}\n\`\`\`\n\n` + lines(300, (i) => `line ${i}\n`),
+    set: `${MAIN}.scrollTop = 1200; document.querySelector('#preview pre code').scrollLeft = 300; document.querySelector('#preview pre').scrollLeft = 300`,
+    get: `[${MAIN}.scrollTop, Math.max(document.querySelector('#preview pre code').scrollLeft, document.querySelector('#preview pre').scrollLeft)]`,
+    want: [1200, 300],
+  },
+  yaml: { make: (v) => `version: version-${v}\n` + lines(1500, (i) => `k${i}: v`), set: `${MAIN}.scrollTop = 1200`, get: `[${MAIN}.scrollTop]`, want: [1200], shown: () => 'true' },
+  jsonl: { make: (v) => `{"v":"version-${v}"}\n` + lines(1500, (i) => `{"n":${i}}`), set: `${MAIN}.scrollTop = 1200`, get: `[${MAIN}.scrollTop]`, want: [1200], shown: () => 'true' },
+  csv: {
+    make: (v) => lines(1, () => Array.from({ length: 60 }, (_, i) => `column ${i}`).join(',')) + `version-${v}\n` + lines(500, (i) => Array.from({ length: 60 }, () => `v${i}`).join(',')),
+    set: "var w = document.querySelector('.csv-wrap'); w.scrollTop = 1200; w.scrollLeft = 500",
+    get: "[document.querySelector('.csv-wrap').scrollTop, document.querySelector('.csv-wrap').scrollLeft]", want: [1200, 500],
+  },
+  // The tree: opened nodes (one on the second page of children), a closed node with an open child, the search text.
+  json: {
+    make: (v) => JSON.stringify({ v: `version-${v}`, a: { b: { c: 1 } }, list: Array.from({ length: 450 }, (_, i) => ({ id: i })) }),
+    set: `var r = document.querySelector('.jt > details'); var kid = (d, k) => Array.from(d.children).find((c) => c.jtKey === k);
+      var a = kid(r, 'a'); a.jtFill(); kid(a, 'b').jtFill(); kid(a, 'b').open = true; a.open = false;
+      var l = kid(r, 'list'); l.jtFill(); l.open = true; l.jtMore(); kid(l, '300').jtFill(); kid(l, '300').open = true;
+      var f = document.querySelector('.json-find'); f.value = '449'; f.focus(); f.dispatchEvent(new Event('input'));
+      await new Promise((ok) => setTimeout(ok, 400)); ${MAIN}.scrollTop = 1200`,
+    get: `(function () { var r = document.querySelector('.jt > details'); var kid = (d, k) => Array.from(d.children).find((c) => c.jtKey === k) || { children: [] };
+      return [${MAIN}.scrollTop, kid(r, 'a').open, kid(kid(r, 'a'), 'b').open, kid(r, 'list').open, kid(kid(r, 'list'), '300').open,
+        document.querySelector('.json-find').value, document.querySelectorAll('.json-result').length]; })()`,
+    want: [1200, false, true, true, true, '449', 1],
+  },
+  png: {
+    make: tallPng, set: `${MAIN}.scrollTop = 1200`, get: `[${MAIN}.scrollTop]`, want: [1200],
+    shown: (v) => `(document.querySelector('.media-image') || {}).naturalHeight === ${4000}+${v}`,
+  },
+  html: {
+    make: (v) => `<!doctype html><p>version-${v}</p><div style="height:5000px"></div>`, frame: true,
+    set: 'window.scrollTo(0, 1200)', get: '[Math.round(scrollY)]', want: [1200], shown: (v) => `document.body.textContent.includes('version-${v}')`,
+  },
+};
+const SAME_VIEW = { markdown: 'md', yml: 'yaml', htm: 'html', jpg: 'png', jpeg: 'png', gif: 'png', webp: 'png', avif: 'png' };
+const NO_PLACE = ['pdf']; // the browser's own PDF viewer does not tell its position (PRD 8.4)
+async function keepPlaceRun(cdp, types, bad) {
+  const file = (t) => `repo-demo/keep-place.${t}`;
+  const pages = {};
+  // An evaluation in a frame that is loaded again may never answer, so each one has a limit.
+  const at = (t, e) => Promise.race([
+    (KEEP_PLACE[t].frame ? pages[t].childEval(e) : pages[t].ev(e)).catch(() => null),
+    sleep(2000).then(() => null),
+  ]);
+  const verify = (step, v) => Promise.all(types.map(async (t) => {
+    const k = KEEP_PLACE[t];
+    const shown = await waitFor(() => at(t, k.shown ? k.shown(v) : hasText(v)), 3000, 50);
+    const right = await waitFor(async () => JSON.stringify(await at(t, k.get)) === JSON.stringify(k.want), 1500, 50);
+    if (!shown || !right) bad.push(`${step} ${t}: ${shown ? '' : 'new text missing, '}${JSON.stringify(await at(t, k.get))} instead of ${JSON.stringify(k.want)}`);
+  }));
+  const place = () => Promise.all(types.map((t) => at(t, `(async function () { ${KEEP_PLACE[t].set}; return true; })()`)));
+  try {
+    types.forEach((t) => ops.write(fx(file(t)), KEEP_PLACE[t].make(0)));
+    await sleep(700);
+    await Promise.all(types.map(async (t) => { pages[t] = await openPage(cdp, '/?file=' + file(t)); }));
+    await sleep(500);
+    await place(); await sleep(300);
+    await verify('before', 0);
+    types.forEach((t) => ops.write(fx(file(t)), KEEP_PLACE[t].make(1)));
+    await sleep(1200); await verify('edit', 1);
+    await place(); await sleep(300);
+    await gitRefPair(); await verify('git', 1);
+    await place(); await sleep(300);
+    types.forEach((t) => ops.remove(fx(file(t))));
+    const gone = await Promise.all(types.map((t) => waitFor(() => pages[t].ev("document.getElementById('preview').textContent.includes('no longer exists')"), 5000, 50)));
+    types.forEach((t, i) => { if (!gone[i]) bad.push(`removed ${t}: no message`); });
+    types.forEach((t) => ops.write(fx(file(t)), KEEP_PLACE[t].make(2)));
+    await sleep(1200); await verify('rewrite', 2);
+    if (!pages.csv) return;
+    // another file starts at the top: the place belongs to the file it was taken from
+    await pages.csv.ev("document.querySelector('#tree a[data-path=\"README.md\"]').click(); true"); await sleep(400);
+    await pages.csv.ev('history.back(); true');
+    await waitFor(() => at('csv', "!!document.querySelector('.csv-wrap')"), 5000, 50); await sleep(300);
+    const back = await at('csv', KEEP_PLACE.csv.get);
+    if (JSON.stringify(back) !== '[0,0]') bad.push('back csv: ' + JSON.stringify(back));
+  } finally {
+    await Promise.all(Object.values(pages).map((p) => p.close()));
+    types.forEach((t) => ops.remove(fx(file(t))));
+    await sleep(1000); // the events of these files must not reach the next check
+  }
+}
+checks['AC-145'] = async (cdp) => {
+  const listed = readFileSync(new URL('../src/resolve.rs', import.meta.url), 'utf8').match(/LISTED_EXTENSIONS[^=]*= &\[([^\]]*)\]/)[1].match(/\w+/g);
+  const missing = listed.filter((x) => !KEEP_PLACE[SAME_VIEW[x] || x] && !NO_PLACE.includes(x));
+  const bad = [];
+  // Each page holds one connection for its events and a browser opens six to a server, so a few pages at a time.
+  const all = Object.keys(KEEP_PLACE);
+  for (let i = 0; i < all.length; i += 4) await keepPlaceRun(cdp, all.slice(i, i + 4), bad);
+  return [missing.length === 0 && bad.length === 0, JSON.stringify({ types: all, missing, bad })];
 };
 
 // ---- AC-139: the file tree marks each changed file with its git state (PRD 7.3, 11); a clean or ignored file has none.
