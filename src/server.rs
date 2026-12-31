@@ -52,7 +52,12 @@ pub const MAX_MARKDOWN_BYTES: u64 = 5 * 1024 * 1024;
 
 const FILES_CSP: &str = "sandbox allow-scripts allow-popups";
 /// Added to the end of an HTML page in the viewer's own frame, so a live reload keeps its scroll position (PRD 8.4).
-const SCROLL_SCRIPT: &str = concat!("\n<script>\n", include_str!("frame_scroll.js"), "</script>\n");
+const SCROLL_SCRIPT: &str = concat!(
+    "\n<script>\n(function () {\n", // a scope of its own: the page sees no names of the viewer
+    include_str!("../frontend/find.js"),
+    include_str!("frame_scroll.js"),
+    "})();\n</script>\n"
+);
 const SHELL_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: https:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; \
 frame-ancestors 'none'";

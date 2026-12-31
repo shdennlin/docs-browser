@@ -987,6 +987,7 @@
       Array.prototype.forEach.call(bar.querySelectorAll('button[data-tree-action]'), function (b) { b.disabled = !treeOn; });
       find.disabled = !treeOn;
       if (!treeOn) find.value = '';
+      if (treeOn) closeFind(); else refreshFind();
     }
     ['Tree', 'Text'].forEach(function (label) {
       var b = document.createElement('button');
@@ -1256,6 +1257,7 @@
       for (var i = a; i < b; i++) box.appendChild(makeRow(i));
       topSpace.style.height = a * rowH + 'px';
       bottomSpace.style.height = (lines.length - b) * rowH + 'px';
+      if (textWindow && textWindow.onDraw) textWindow.onDraw();
     }
     var pending = false;
     function onScroll() {
@@ -1263,7 +1265,14 @@
       pending = true;
       requestAnimationFrame(function () { pending = false; update(); });
     }
-    textWindow = { scroller: main, onScroll: onScroll, update: update };
+    // For find (PRD 7.7): the lines of the whole file, a way to bring one into view, and the rows built now.
+    function goTo(i) {
+      main.scrollTop += code.getBoundingClientRect().top - main.getBoundingClientRect().top + i * rowH - main.clientHeight / 2;
+      update();
+    }
+    function row(i) { return i >= first && i < last ? box.children[i - first] : null; }
+    textWindow = { scroller: main, onScroll: onScroll, update: update, lines: lines, goTo: goTo, row: row, pre: pre,
+      from: function () { return Math.max(0, Math.floor((main.scrollTop - (code.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop)) / rowH)); } };
     main.addEventListener('scroll', onScroll);
     window.addEventListener('resize', onScroll);
     update();
@@ -1537,6 +1546,7 @@
       els.preview.classList.remove('wide');
       $('#main').scrollTop = 0;
       frameScroll = null;
+      closeFind();
     }
     state.current = path;
     state.absolutePath = null; // until this file's info arrives (loadInfo)
@@ -1565,6 +1575,7 @@
         if (!els.preview.querySelector(':scope > .state')) { restorePlace(state.place); state.place = null; }
       }
       else if (opts && typeof opts.scroll === 'number' && !hash) $('#main').scrollTop = opts.scroll;
+      refreshFind();
       setReady();
     }
   }
@@ -1850,16 +1861,127 @@
     if (!frame || e.source !== frame.contentWindow || !e.data || e.data.type !== 'docs-browser-scroll' || !e.ports[0]) return;
     var port = e.ports[0];
     var path = state.current;
+    frameFind = { frame: frame, port: port };
     port.onmessage = function (m) {
       if (state.current !== path || !m.data) return;
+      if (m.data.found) { if (!findEl.hidden) showCount(m.data.found.count, m.data.found.index); return; }
       if (m.data.positions) frameScroll = { path: path, positions: m.data.positions };
       // only while the focus is there: a page cannot press keys in a dialog or a field of the viewer
       else if (m.data.key && document.activeElement === frame) {
         document.body.dispatchEvent(new KeyboardEvent('keydown', Object.assign({}, m.data.key, { bubbles: true, cancelable: true })));
       }
     };
-    if (frameScroll && frameScroll.path === path) port.postMessage(frameScroll.positions);
+    if (frameScroll && frameScroll.path === path) port.postMessage({ restore: frameScroll.positions });
+    refreshFind();
   });
+
+  // ------------------------------------------------------------ find in the document (PRD 7.7)
+  var findEl = $('#find');
+  var findInput = $('#find-input');
+  var findAt = 0, findCount = 0;
+  var frameFind = null; // { frame, port } of the HTML page that is shown
+  var findFocus = null;
+  function showCount(count, index) {
+    findCount = count;
+    findAt = index;
+    $('#find-count').textContent = !findInput.value ? '' : count ? (index + 1) + ' / ' + count + (count >= DocsFind.MAX ? '+' : '') : 'No results';
+  }
+  // `jump`: 'new' goes to the first match from here, 'go' to match `findAt`, nothing only marks again.
+  function runFind(jump) {
+    if (findEl.hidden) return;
+    var query = findInput.value;
+    var frame = els.preview.querySelector('iframe.html-frame');
+    if (textWindow) textWindow.onDraw = null;
+    DocsFind.paint([]);
+    if (frame) {
+      if (frameFind && frameFind.frame === frame) frameFind.port.postMessage({ find: { query: query, index: findAt, jump: jump } });
+    } else if (textWindow && textWindow.pre.isConnected) {
+      findInText(textWindow, query, jump);
+    } else {
+      var all = DocsFind.ranges(els.preview, query);
+      var i = jump === 'new' ? DocsFind.firstFrom(all, $('#main').getBoundingClientRect().top) : Math.max(0, Math.min(findAt, all.length - 1));
+      DocsFind.paint(all, all[i]);
+      if (jump && all[i]) DocsFind.reveal(all[i], $('#main'));
+      showCount(all.length, i);
+    }
+  }
+  // A long text file has only the rows near the view, so the file's lines are searched and the rows marked as they come.
+  function findInText(view, query, jump) {
+    var hits = [];
+    for (var n = 0; n < view.lines.length && hits.length < DocsFind.MAX; n++) {
+      DocsFind.matches(view.lines[n], query).forEach(function (at, nth) { hits.push({ line: n, nth: nth }); });
+    }
+    if (hits.length > DocsFind.MAX) hits.length = DocsFind.MAX;
+    var i = Math.max(0, Math.min(findAt, hits.length - 1));
+    if (jump === 'new') {
+      var from = view.from();
+      i = 0;
+      for (var k = 0; k < hits.length; k++) if (hits[k].line >= from) { i = k; break; }
+    }
+    var hit = hits[i];
+    var lines = {};
+    hits.forEach(function (h) { lines[h.line] = true; });
+    function mark() {
+      var all = [], current = null;
+      Object.keys(lines).forEach(function (line) {
+        var row = view.row(Number(line));
+        if (!row) return;
+        var found = DocsFind.ranges(row.querySelector('.tc'), query);
+        if (hit && Number(line) === hit.line) current = found[hit.nth];
+        all = all.concat(found);
+      });
+      DocsFind.paint(all, current);
+      return current;
+    }
+    if (jump && hit) view.goTo(hit.line);
+    var current = mark();
+    if (jump && current) DocsFind.reveal(current, $('#main'));
+    view.onDraw = mark;
+    showCount(hits.length, i);
+  }
+  // The open file was drawn again: the same match is marked and the reader stays where they are.
+  function refreshFind() { runFind(''); }
+  function openFind() {
+    var tree = els.preview.querySelector('.json-find');
+    if (tree && !tree.disabled) { tree.focus(); tree.select(); return; }
+    if (!state.current || L.isImage(state.current) || L.isPdf(state.current)) return;
+    if (findEl.hidden) findFocus = document.activeElement;
+    findEl.hidden = false;
+    findInput.focus();
+    findInput.select();
+    findAt = 0;
+    runFind(findInput.value ? 'new' : '');
+  }
+  function closeFind() {
+    if (findEl.hidden) return;
+    var hadFocus = findEl.contains(document.activeElement);
+    findInput.value = '';
+    runFind(''); // clears the marks, in the page of an HTML preview too
+    findEl.hidden = true;
+    showCount(0, 0);
+    if (hadFocus && findFocus && findFocus.isConnected) findFocus.focus();
+  }
+  function stepFind(by) {
+    if (!findCount) return;
+    findAt = (findAt + by + findCount) % findCount;
+    runFind('go');
+  }
+  var findTimer = 0;
+  findInput.addEventListener('input', function () {
+    clearTimeout(findTimer);
+    findTimer = setTimeout(function () { findAt = 0; runFind('new'); }, 150);
+  });
+  findInput.addEventListener('keydown', function (e) {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') stepFind(e.shiftKey ? -1 : 1);
+    else if (e.key === 'Escape') closeFind();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  $('#find-next').addEventListener('click', function () { stepFind(1); });
+  $('#find-prev').addEventListener('click', function () { stepFind(-1); });
+  $('#find-close').addEventListener('click', closeFind);
 
   function reloadHtml() {
     var frame = els.preview.querySelector('iframe.html-frame');
@@ -2566,6 +2688,8 @@
       case 'G': scrollToEnd(); break;
       case 'p': openQuick(); break; // as Cmd/Ctrl K, which some browsers keep for themselves
       case 'b': toggleSide(); break;
+      case 'f': openFind(); break; // Cmd/Ctrl F stays the browser's own
+      case 'Escape': if (findEl.hidden) return; closeFind(); break;
       case 'o': setPinned(!outlineWrap.classList.contains('pinned'), true); break;
       case 'd': switchTheme(effectiveDark() ? 'light' : 'dark', true); break;
       case 'c': if (state.current) copyChosen('name'); break;

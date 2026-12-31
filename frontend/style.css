@@ -275,6 +275,16 @@ body.side-hidden #sidebar, body.side-hidden #resizer { display: none; }
 #sidebar-toggle { flex: none; width: 30px; height: 30px; margin: 3px 0 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); cursor: pointer; font-size: 15px; line-height: 1; opacity: .75; }
 #sidebar-toggle:hover { opacity: 1; }
 
+/* find in the document (PRD 7.7) */
+#content { position: relative; }
+#find { position: absolute; top: 44px; right: 20px; z-index: 6; display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); box-shadow: 0 4px 14px #0003; font-size: 13px; }
+#find[hidden] { display: none; }
+#find-input { width: 220px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); font: inherit; }
+#find-count { min-width: 6em; color: var(--muted); text-align: center; white-space: nowrap; }
+#find button { width: 26px; height: 26px; border: 1px solid var(--border); border-radius: 6px; background: var(--control-bg); color: var(--fg); cursor: pointer; }
+::highlight(find) { background: #ffe58a; color: #000; }
+::highlight(find-current) { background: #ff9632; color: #000; }
+
 /* sidebar divider */
 #resizer { cursor: col-resize; touch-action: none; background: linear-gradient(to right, transparent 2px, var(--border) 2px, var(--border) 3px, transparent 3px); }
 #resizer:hover, #resizer:focus-visible, body.resizing #resizer { background: linear-gradient(to right, transparent 1px, var(--sel-bg) 1px, var(--sel-bg) 4px, transparent 4px); outline: none; }

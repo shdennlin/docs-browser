@@ -2814,6 +2814,60 @@ checks['AC-147'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-148: find in the open document only (PRD 7.7): `f`, the count, Enter, a long text file, an HTML page.
+checks['AC-148'] = async (cdp) => {
+  const name = (t) => `repo-demo/find-needle.${t}`;
+  const body = {
+    md: '# Title\n\nfirst nee**dle** here\n\n' + lines(200, (i) => `filler ${i}\n`) + '\n```\nin code: NEEDLE\n```\n',
+    yaml: lines(1500, (i) => (i === 4 || i === 1199 ? `k${i}: needle` : `k${i}: v`)),
+    html: "<!doctype html><p>a needle</p><div style='height:3000px'></div><p>b <em>nee</em>dle</p><p style='display:none'>needle</p>",
+    json: '{"a":"needle"}',
+  };
+  const p = await openPage(cdp, null);
+  try {
+    Object.keys(body).forEach((t) => ops.write(fx(name(t)), body[t]));
+    await sleep(700);
+    const r = {};
+    const press = async (...k) => { await p.key(...k); await sleep(300); };
+    const enter = (shift) => press('Enter', 'Enter', 13, shift ? 8 : 0, '\r');
+    const type = async (v) => { await p.ev(`(function () { var i = document.getElementById('find-input'); if (i) { i.value = '${v}'; i.dispatchEvent(new Event('input')); } })()`); await sleep(400); };
+    const count = () => p.ev("(document.getElementById('find-count') || {}).textContent");
+    const marks = "['find', 'find-current'].map(function (n) { var h = CSS.highlights.get(n); return h ? h.size : 0; }).join()";
+    const seen = "(function () { var h = CSS.highlights.get('find-current'); if (!h) return false; var x = Array.from(h)[0].getBoundingClientRect(); return x.height > 0 && x.top >= 0 && x.bottom <= innerHeight; })()";
+    const open = async (t) => { await p.goto('/?file=' + name(t)); await p.ready(); await sleep(300); await press('f', 'KeyF', 70, 0, 'f'); };
+    await open('md');
+    r.opened = await p.ev("!!document.getElementById('find') && !document.getElementById('find').hidden && document.activeElement.id === 'find-input'");
+    await type('needle');
+    r.md = [await count(), await p.ev(marks), await p.ev(seen)].join(' ');
+    await enter(); r.next = [await count(), await p.ev(seen)].join(' ');
+    await enter(); r.wrap = await count();
+    await enter(true); r.back = await count();
+    ops.write(fx(name('md')), body.md + '\nlast needle\n'); await sleep(1500);
+    r.live = [await count(), await p.ev(marks)].join(' ');
+    await press('Escape', 'Escape', 27);
+    r.closed = [await p.ev("document.getElementById('find').hidden"), await p.ev(marks)].join(' ');
+    await open('yaml'); await type('needle');
+    r.yaml = [await count(), await p.ev(seen)].join(' ');
+    await enter(); await sleep(300); r.far = [await count(), await p.ev(seen), await p.ev("document.getElementById('main').scrollTop > 5000")].join(' ');
+    await open('html'); await sleep(300); await type('needle');
+    const child = (e) => p.childEval(e).catch(() => null);
+    r.html = [await count(), await child(marks)].join(' ');
+    await enter(); r.htmlNext = [await count(), await child('scrollY > 2000'), await child(seen)].join(' ');
+    await press('Escape', 'Escape', 27); r.htmlClosed = await child(marks);
+    await p.ev("document.querySelector('iframe.html-frame').focus(); true"); await sleep(400);
+    await press('f', 'KeyF', 70, 0, 'f'); r.fromFrame = await p.ev("document.activeElement.id");
+    await open('json');
+    r.tree = await p.ev("document.activeElement.className + ' ' + document.getElementById('find').hidden");
+    const want = { opened: true, md: '1 / 2 1,1 true', next: '2 / 2 true', wrap: '1 / 2', back: '2 / 2', live: '2 / 3 2,1', closed: 'true 0,0',
+      yaml: '1 / 2 true', far: '2 / 2 true true', html: '1 / 2 1,1', htmlNext: '2 / 2 true true', htmlClosed: '0,0', fromFrame: 'find-input', tree: 'json-find true' };
+    return [JSON.stringify(r) === JSON.stringify(want), JSON.stringify(r)];
+  } finally {
+    await p.close();
+    Object.keys(body).forEach((t) => ops.remove(fx(name(t))));
+    await sleep(1000);
+  }
+};
+
 // ---- AC-139: the file tree marks each changed file with its git state (PRD 7.3, 11); a clean or ignored file has none.
 checks['AC-139'] = async (cdp) => {
   const p = await openPage(cdp, null);

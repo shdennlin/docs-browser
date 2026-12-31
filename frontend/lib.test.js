@@ -393,3 +393,14 @@ test('ut_62 canReuse is true only for the same path and the same text', () => {
   assert.equal(L.canReuse(undefined, 'a.md', ''), false);
   assert.equal(L.canReuse({ path: 'a.md', text: '' }, 'a.md', ''), true);
 });
+
+// find in the document (PRD 7.7)
+const Find = require('./find.js');
+test('ut_64 matches fold ASCII case only, keep offsets and do not overlap', () => {
+  assert.deepEqual(Find.matches('Alpha ALPHA alpha', 'alPha'), [0, 6, 12]);
+  assert.deepEqual(Find.matches('aaaa', 'aa'), [0, 2]);
+  assert.deepEqual(Find.matches('\u00c4 \u00e4 \u6587\u4ef6', '\u00e4'), [2]);
+  assert.deepEqual(Find.matches('\u0130x', 'x'), [1]);
+  assert.deepEqual(Find.matches('text', ''), []);
+  assert.equal(Find.matches('a'.repeat(3000), 'a').length, Find.MAX);
+});

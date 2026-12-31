@@ -1,5 +1,5 @@
 // Appended to an HTML page in the viewer's own frame (PRD 7.5, 8.4, 12.4): keeps the scroll position over a live
-// reload, and makes the viewer's shortcuts work while the focus is in this page.
+// reload, makes the viewer's shortcuts work while the focus is in this page, and searches the page for the viewer (7.7).
 (function () {
   document.currentScript.remove(); // the page's own scripts and selectors must not see it
   if (window.parent === window) return;
@@ -68,7 +68,7 @@
     if (e.altKey) return e.code === 'KeyW';
     var t = e.composedPath()[0];
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return false;
-    return e.key.length === 1 && '/?[]qpobdcjkgG'.indexOf(e.key) !== -1;
+    return e.key.length === 1 && '/?[]qpobdcfjkgG'.indexOf(e.key) !== -1;
   }
   // As the arrow keys do, scroll what the reader clicked last, or the page. A page that does not scroll itself has its
   // text in an element that does, so without a click the one in the middle of the window is taken.
@@ -106,6 +106,25 @@
     window.addEventListener('keydown', passOn);
   }, true);
 
-  port.onmessage = function (e) { restore(e.data); };
+  // Find (PRD 7.7): the viewer has the box, this page searches and marks. The colours are added as a constructed
+  // sheet, so the document keeps its elements.
+  var sheet = null;
+  function findInPage(ask) {
+    if (!sheet && document.adoptedStyleSheets) {
+      sheet = new CSSStyleSheet();
+      sheet.replaceSync('::highlight(find){background:#ffe58a;color:#000}::highlight(find-current){background:#ff9632;color:#000}');
+      document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet);
+    }
+    var all = DocsFind.ranges(document.body, ask.query);
+    var i = ask.jump === 'new' ? DocsFind.firstFrom(all, 0) : Math.max(0, Math.min(ask.index, all.length - 1));
+    DocsFind.paint(all, all[i]);
+    if (ask.jump && all[i]) DocsFind.reveal(all[i]);
+    port.postMessage({ found: { count: all.length, index: i } });
+  }
+
+  port.onmessage = function (e) {
+    if (e.data.find) findInPage(e.data.find);
+    else if (e.data.restore) restore(e.data.restore);
+  };
   window.parent.postMessage({ type: 'docs-browser-scroll' }, '*', [channel.port2]);
 })();
