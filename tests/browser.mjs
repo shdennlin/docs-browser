@@ -2775,6 +2775,45 @@ checks['AC-145'] = async (cdp) => {
   return [missing.length === 0 && bad.length === 0, JSON.stringify({ types: all, missing, bad })];
 };
 
+// ---- AC-147: the file list can be hidden and shown again (PRD 7.3): the button, `b`, `/`, inside an HTML preview too.
+checks['AC-147'] = async (cdp) => {
+  const p = await openPage(cdp, null);
+  try {
+    await p.goto('/?file=docs/outline.md'); await p.ready();
+    await p.ev("localStorage.removeItem('docs-browser.sidebarHidden'); true");
+    const state = () => p.ev(`(function () {
+      var w = function (id) { return Math.round(document.getElementById(id).getBoundingClientRect().width); };
+      var b = document.getElementById('sidebar-toggle');
+      return [w('sidebar') > 0, w('resizer') > 0, w('content') === innerWidth, !!b && b.getAttribute('aria-expanded'), !!b && b.getBoundingClientRect().width > 0].join();
+    })()`);
+    const shown = 'true,true,false,true,true', hidden = 'false,false,true,false,true';
+    const click = () => p.ev("(document.getElementById('sidebar-toggle') || document.body).click(); true");
+    const press = async (...k) => { await p.key(...k); await sleep(150); };
+    const b = () => press('b', 'KeyB', 66, 0, 'b');
+    const r = {};
+    r.start = await state();
+    await click(); r.clicked = await state();
+    await p.goto('/?file=docs/outline.md'); await p.ready(); r.reload = await state();
+    await click(); r.again = await state();
+    await b(); r.key = await state();
+    await press('/', 'Slash', 191, 0, '/');
+    r.slash = await state(); r.search = await p.ev("document.activeElement === document.getElementById('search')");
+    await press('b', 'KeyB', 66, 0, 'b'); r.typed = await p.ev("document.getElementById('search').value"); r.typing = await state();
+    await p.ev("var s = document.getElementById('search'); s.value = ''; s.dispatchEvent(new Event('input')); s.blur(); true");
+    await b();
+    await p.ev("document.getElementById('settings-open').click(); document.getElementById('settings-reset').click(); document.getElementById('settings-close').click(); document.activeElement.blur(); true");
+    r.reset = await state();
+    await p.goto('/?file=docs/flow.html'); await p.ready();
+    await waitFor(() => p.childEval("document.readyState === 'complete'").catch(() => null), 5000, 25);
+    await p.ev("document.querySelector('iframe.html-frame').focus(); true"); await sleep(400);
+    await b(); r.frame = await state();
+    await p.ev("localStorage.removeItem('docs-browser.sidebarHidden'); true");
+    const ok = r.start === shown && r.clicked === hidden && r.reload === hidden && r.again === shown && r.key === hidden
+      && r.slash === shown && r.search === true && r.typed === 'b' && r.typing === shown && r.reset === shown && r.frame === hidden;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
 // ---- AC-139: the file tree marks each changed file with its git state (PRD 7.3, 11); a clean or ignored file has none.
 checks['AC-139'] = async (cdp) => {
   const p = await openPage(cdp, null);

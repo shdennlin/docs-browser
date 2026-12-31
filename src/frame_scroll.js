@@ -68,7 +68,7 @@
     if (e.altKey) return e.code === 'KeyW';
     var t = e.composedPath()[0];
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return false;
-    return e.key.length === 1 && '/?[]qpodcjkgG'.indexOf(e.key) !== -1;
+    return e.key.length === 1 && '/?[]qpobdcjkgG'.indexOf(e.key) !== -1;
   }
   // As the arrow keys do, scroll what the reader clicked last, or the page. A page that does not scroll itself has its
   // text in an element that does, so without a click the one in the middle of the window is taken.

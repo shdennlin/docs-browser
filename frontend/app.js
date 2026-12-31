@@ -2024,6 +2024,19 @@
     renderSidebar(false);
   })();
 
+  // ------------------------------------------------------------ hiding the file list (PRD 7.3)
+  var SIDE_HIDDEN_KEY = 'docs-browser.sidebarHidden';
+  var sideToggle = $('#sidebar-toggle');
+  function setSideHidden(on, save) {
+    if (on && $('#sidebar').contains(document.activeElement)) document.activeElement.blur();
+    document.body.classList.toggle('side-hidden', on);
+    sideToggle.setAttribute('aria-expanded', String(!on));
+    if (save) { try { localStorage.setItem(SIDE_HIDDEN_KEY, on ? '1' : '0'); } catch (e) { /* storage may be off */ } }
+  }
+  function toggleSide() { setSideHidden(!document.body.classList.contains('side-hidden'), true); }
+  sideToggle.addEventListener('click', toggleSide);
+  try { setSideHidden(localStorage.getItem(SIDE_HIDDEN_KEY) === '1', false); } catch (e) { /* storage may be off */ }
+
   // ------------------------------------------------------------ outline (PRD 7.4)
   var OUTLINE_KEY = 'docs-browser.outlinePinned';
   var outlineWrap = $('#outline-wrap');
@@ -2211,8 +2224,8 @@
   $('#set-outline').addEventListener('change', function (e) { setPinned(e.target.checked, true); });
   $('#set-wide').addEventListener('change', function (e) { setWide(e.target.checked, true); });
   $('#settings-reset').addEventListener('click', function () {
-    [WRAP_KEY, OUTLINE_KEY, WIDE_KEY, SIDEBAR_KEY].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } });
-    setWrap(true, false); setPinned(false, false); setWide(false, false); setSidebar(L.SIDEBAR_DEFAULT, false); switchTheme(null, true);
+    [WRAP_KEY, OUTLINE_KEY, WIDE_KEY, SIDEBAR_KEY, SIDE_HIDDEN_KEY].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } });
+    setWrap(true, false); setPinned(false, false); setWide(false, false); setSideHidden(false, false); setSidebar(L.SIDEBAR_DEFAULT, false); switchTheme(null, true);
     forgetExpanded();
     state.expanded = new Set();
     renderTree();
@@ -2312,7 +2325,7 @@
   document.addEventListener('keydown', function (e) {
     var t = e.target;
     var typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
-    if (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); searchInput.focus(); searchInput.select(); }
+    if (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setSideHidden(false, true); searchInput.focus(); searchInput.select(); }
   });
   $('#expand-all').addEventListener('click', function () {
     state.expanded = new Set(L.collectDirs(state.tree));
@@ -2552,6 +2565,7 @@
       case 'g': main.scrollTop = 0; break;
       case 'G': scrollToEnd(); break;
       case 'p': openQuick(); break; // as Cmd/Ctrl K, which some browsers keep for themselves
+      case 'b': toggleSide(); break;
       case 'o': setPinned(!outlineWrap.classList.contains('pinned'), true); break;
       case 'd': switchTheme(effectiveDark() ? 'light' : 'dark', true); break;
       case 'c': if (state.current) copyChosen('name'); break;
