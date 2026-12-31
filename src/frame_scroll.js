@@ -1,5 +1,5 @@
 // Appended to an HTML page in the viewer's own frame (PRD 7.5, 8.4, 12.4): keeps the scroll position over a live
-// reload, and passes the viewer's shortcuts on while the focus is in this page.
+// reload, and makes the viewer's shortcuts work while the focus is in this page.
 (function () {
   document.currentScript.remove(); // the page's own scripts and selectors must not see it
   if (window.parent === window) return;
@@ -60,20 +60,44 @@
     step();
   }
 
-  // A key pressed here never reaches the viewer, so its shortcuts are passed on. `j`, `k`, `g` and `G` are not: they
-  // scroll the viewer's own panel. The default action has to be stopped here and now, or the browser takes `Cmd K`.
+  // A key pressed here never reaches the viewer, so its shortcuts are passed on; `j`, `k`, `g` and `G` scroll this page
+  // and are handled here. The default action has to be stopped here and now, or the browser takes `Cmd K`.
   function isShortcut(e) {
     var mod = e.metaKey || e.ctrlKey;
     if (mod) return !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
     if (e.altKey) return e.code === 'KeyW';
     var t = e.composedPath()[0];
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return false;
-    return e.key.length === 1 && '/?[]qpodc'.indexOf(e.key) !== -1;
+    return e.key.length === 1 && '/?[]qpodcjkgG'.indexOf(e.key) !== -1;
+  }
+  // As the arrow keys do, scroll what the reader clicked last, or the page. A page that does not scroll itself has its
+  // text in an element that does, so without a click the one in the middle of the window is taken.
+  var clicked = null;
+  window.addEventListener('pointerdown', function (e) { clicked = e.composedPath()[0]; }, { capture: true, passive: true });
+  function scrollerFrom(el) {
+    var html = document.documentElement;
+    var root = document.scrollingElement || html;
+    var own = getComputedStyle(html).overflowY; // `visible`: the window takes the value of the body
+    for (; el; el = el.parentElement || (el.getRootNode().host || null)) {
+      var isRoot = el === html || (el === document.body && own === 'visible');
+      var box = isRoot ? root : el;
+      var overflow = isRoot && own === 'visible' && document.body ? getComputedStyle(document.body).overflowY : getComputedStyle(el).overflowY;
+      if (box.scrollHeight > box.clientHeight && (isRoot ? !/hidden|clip/.test(overflow) : /auto|scroll/.test(overflow))) return box;
+    }
+    return null;
+  }
+  function scrollByKey(key) {
+    var el = (clicked && clicked.isConnected && scrollerFrom(clicked)) || scrollerFrom(document.documentElement)
+      || scrollerFrom(document.elementFromPoint(innerWidth / 2, innerHeight / 2));
+    if (!el) return;
+    var top = key === 'g' ? 0 : key === 'G' ? el.scrollHeight : el.scrollTop + (key === 'j' ? 80 : -80);
+    el.scrollTo({ top: top, behavior: 'instant' });
   }
   function passOn(e) {
     window.removeEventListener('keydown', passOn);
     if (e.defaultPrevented || !e.isTrusted || e.isComposing || !e.key || !isShortcut(e)) return;
     e.preventDefault();
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && 'jkgG'.indexOf(e.key) !== -1) { scrollByKey(e.key); return; }
     port.postMessage({ key: { key: e.key, code: e.code, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey } });
   }
   // Added again for each key, so that it runs after every listener of the page: a key the page uses stays its own.

@@ -2598,7 +2598,7 @@ checks['AC-146'] = async (cdp) => {
   const p = await openPage(cdp, null);
   try {
     const r = {};
-    const page = "<!doctype html><p id='top'>MARK-146</p><input id='field'><div style='height:3000px'></div>"
+    const page = "<!doctype html><p id='top'>MARK-146</p><input id='field'><div id='box' style='height:200px;overflow:auto'><p style='height:1000px'>inner</p></div><div style='height:3000px'></div>"
       + "<script>addEventListener('load',function(){addEventListener('keydown',function(e){if(e.key==='d')e.preventDefault()})});</script>";
     await withEdit(rel, () => page, async () => {
       await p.goto('/?file=' + rel); await p.ready();
@@ -2633,8 +2633,20 @@ checks['AC-146'] = async (cdp) => {
       await click('#top');
       const before = await dark(); await press('d', 'KeyD', 68, 0, 'd');
       r.pageKeyWins = (await dark()) === before; // the page uses `d` itself
+      // the page scrolls itself; after a click in an element that scrolls, that element does
+      const scrolled = async (get) => {
+        const seen = [];
+        for (const k of [['j', 'KeyJ', 74, 0, 'j'], ['j', 'KeyJ', 74, 0, 'j'], ['k', 'KeyK', 75, 0, 'k'], ['G', 'KeyG', 71, 8, 'G'], ['g', 'KeyG', 71, 0, 'g']]) {
+          await press(...k); seen.push(await p.childEval(get));
+        }
+        return seen.join();
+      };
+      const pos = (el) => `(function () { var e = ${el}, y = Math.round(e.scrollTop); return y > 160 && Math.abs(e.scrollHeight - e.clientHeight - y) <= 1 ? 'end' : y; })()`;
+      r.scroll = await scrolled(pos('document.scrollingElement'));
+      await click('#box'); r.boxScroll = await scrolled(pos("document.getElementById('box')"));
+      r.pageStays = await p.childEval('scrollY');
       await click('#field');
-      await press('p', 'KeyP', 80, 0, 'p');
+      await press('j', 'KeyJ', 74, 0, 'j'); await press('p', 'KeyP', 80, 0, 'p');
       r.typed = await p.childEval("document.getElementById('field').value"); r.typingOpens = await quick();
       r.cmdKTyping = await opens('k', 'KeyK', 75, 4);
       await click('#top'); await press('/', 'Slash', 191, 0, '/');
@@ -2646,7 +2658,7 @@ checks['AC-146'] = async (cdp) => {
       r.closed = await p.ev("document.querySelector('iframe.html-frame') === null");
     });
     await sleep(1000); // as in AC-144
-    const ok = r.focused && r.cmdK && r.ctrlK && r.p && r.help && r.pageKeyWins && r.typed === 'p' && !r.typingOpens
+    const ok = r.focused && r.cmdK && r.ctrlK && r.p && r.help && r.pageKeyWins && r.scroll === '80,160,80,end,0' && r.boxScroll === '80,160,80,end,0' && r.pageStays === 0 && r.typed === 'jp' && !r.typingOpens
       && r.cmdKTyping && r.search && !r.sentFromPage && r.closed;
     return [!!ok, JSON.stringify(r)];
   } finally { await p.close(); }
