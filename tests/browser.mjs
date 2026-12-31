@@ -2591,6 +2591,67 @@ checks['AC-144'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-146: the viewer's shortcuts work while the focus is inside an HTML preview (PRD 7.5). The frame gets the
+// keys then, so its script passes on the ones that the page itself does not use.
+checks['AC-146'] = async (cdp) => {
+  const rel = 'repo-demo/page.html';
+  const p = await openPage(cdp, null);
+  try {
+    const r = {};
+    const page = "<!doctype html><p id='top'>MARK-146</p><input id='field'><div style='height:3000px'></div>"
+      + "<script>addEventListener('load',function(){addEventListener('keydown',function(e){if(e.key==='d')e.preventDefault()})});</script>";
+    await withEdit(rel, () => page, async () => {
+      await p.goto('/?file=' + rel); await p.ready();
+      await waitFor(() => p.childEval("document.readyState === 'complete' && !!document.getElementById('field')").catch(() => null), 5000, 25);
+      const box = await p.ev("(function () { var b = document.querySelector('iframe.html-frame').getBoundingClientRect(); return [b.left, b.top]; })()");
+      const click = async (sel) => {
+        let inside = null;
+        for (let i = 0; i < 5 && !inside; i++) { // a click just after the load can come before the frame takes input
+          const at = await p.childEval(`(function () { var b = document.querySelector('${sel}').getBoundingClientRect(); return [b.left + 5, b.top + 5]; })()`);
+          await p.mouse('mousePressed', box[0] + at[0], box[1] + at[1]); await p.mouse('mouseReleased', box[0] + at[0], box[1] + at[1]);
+          inside = await waitFor(() => p.childEval('document.hasFocus()'), 500, 25);
+        }
+        await sleep(300); // the browser sends the keys to the frame a moment after the focus is there
+        return inside;
+      };
+      const quick = () => p.ev("!document.getElementById('quick').hidden && document.activeElement === document.getElementById('quick-input')");
+      const press = async (...k) => { await p.key(...k); await sleep(150); };
+      const opens = async (...k) => {
+        await press(...k);
+        const open = await quick();
+        if (open) await press('Escape', 'Escape', 27);
+        return open && !(await quick()) && await p.ev("document.activeElement === document.querySelector('iframe.html-frame')");
+      };
+      const dark = () => p.ev("getComputedStyle(document.body).backgroundColor");
+      r.focused = !!(await click('#top'));
+      r.cmdK = await opens('k', 'KeyK', 75, 4);
+      r.ctrlK = await opens('k', 'KeyK', 75, 2);
+      r.p = await opens('p', 'KeyP', 80, 0, 'p'); // the focus went back to the frame each time
+      await press('?', 'Slash', 191, 8, '?');
+      r.help = await p.ev("!document.getElementById('shortcuts').hidden");
+      await press('Escape', 'Escape', 27);
+      await click('#top');
+      const before = await dark(); await press('d', 'KeyD', 68, 0, 'd');
+      r.pageKeyWins = (await dark()) === before; // the page uses `d` itself
+      await click('#field');
+      await press('p', 'KeyP', 80, 0, 'p');
+      r.typed = await p.childEval("document.getElementById('field').value"); r.typingOpens = await quick();
+      r.cmdKTyping = await opens('k', 'KeyK', 75, 4);
+      await click('#top'); await press('/', 'Slash', 191, 0, '/');
+      r.search = await p.ev("document.activeElement === document.getElementById('search')");
+      // a key that the page sends while the reader is elsewhere does nothing
+      await p.childEval("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true })); true"); await sleep(150);
+      r.sentFromPage = await quick();
+      await click('#top'); await press('w', 'KeyW', 87, 1);
+      r.closed = await p.ev("document.querySelector('iframe.html-frame') === null");
+    });
+    await sleep(1000); // as in AC-144
+    const ok = r.focused && r.cmdK && r.ctrlK && r.p && r.help && r.pageKeyWins && r.typed === 'p' && !r.typingOpens
+      && r.cmdKTyping && r.search && !r.sentFromPage && r.closed;
+    return [!!ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
 // ---- AC-145: every previewed type keeps the reader's place when the open file is drawn again (PRD 8.4): after an
 // edit, a git event, and a save that removes the file and writes it again. A type that the tree lists must be in
 // KEEP_PLACE (or stand for another one there), so a new type cannot be added without this check.
@@ -2654,10 +2715,11 @@ async function keepPlaceRun(cdp, types, bad) {
     (KEEP_PLACE[t].frame ? pages[t].childEval(e) : pages[t].ev(e)).catch(() => null),
     sleep(2000).then(() => null),
   ]);
+  // The limits are long for a busy computer: a wrong place stays wrong, so waiting longer hides nothing.
   const verify = (step, v) => Promise.all(types.map(async (t) => {
     const k = KEEP_PLACE[t];
-    const shown = await waitFor(() => at(t, k.shown ? k.shown(v) : hasText(v)), 3000, 50);
-    const right = await waitFor(async () => JSON.stringify(await at(t, k.get)) === JSON.stringify(k.want), 1500, 50);
+    const shown = await waitFor(() => at(t, k.shown ? k.shown(v) : hasText(v)), 10000, 50);
+    const right = await waitFor(async () => JSON.stringify(await at(t, k.get)) === JSON.stringify(k.want), 8000, 50);
     if (!shown || !right) bad.push(`${step} ${t}: ${shown ? '' : 'new text missing, '}${JSON.stringify(await at(t, k.get))} instead of ${JSON.stringify(k.want)}`);
   }));
   const place = () => Promise.all(types.map((t) => at(t, `(async function () { ${KEEP_PLACE[t].set}; return true; })()`)));

@@ -1841,15 +1841,23 @@
       .catch(function () { /* the next event announces it */ });
   }
 
-  // The scroll position of the open HTML page (PRD 8.4). Its frame has an opaque origin, so the page reports the
-  // position itself (`src/frame_scroll.js`) and gets the last report back after a reload. The value is only echoed.
+  // The open HTML page has a frame with an opaque origin, so a script in it (`src/frame_scroll.js`) reports two things.
+  // Its scroll position (PRD 8.4): the last report goes back after a reload, the value is only echoed. And a shortcut
+  // pressed while the focus is in the frame (PRD 7.5): it is handled here as if it was pressed in the viewer.
   var frameScroll = null; // { path, positions }
   window.addEventListener('message', function (e) {
     var frame = els.preview.querySelector('iframe.html-frame');
     if (!frame || e.source !== frame.contentWindow || !e.data || e.data.type !== 'docs-browser-scroll' || !e.ports[0]) return;
     var port = e.ports[0];
     var path = state.current;
-    port.onmessage = function (m) { if (state.current === path) frameScroll = { path: path, positions: m.data }; };
+    port.onmessage = function (m) {
+      if (state.current !== path || !m.data) return;
+      if (m.data.positions) frameScroll = { path: path, positions: m.data.positions };
+      // only while the focus is there: a page cannot press keys in a dialog or a field of the viewer
+      else if (m.data.key && document.activeElement === frame) {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', Object.assign({}, m.data.key, { bubbles: true, cancelable: true })));
+      }
+    };
     if (frameScroll && frameScroll.path === path) port.postMessage(frameScroll.positions);
   });
 
