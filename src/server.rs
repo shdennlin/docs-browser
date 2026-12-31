@@ -19,7 +19,7 @@ use axum::routing::{get, post};
 use axum::Router;
 use futures_util::{stream, Stream, StreamExt};
 use rust_embed::RustEmbed;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, watch, OwnedSemaphorePermit, Semaphore};
 
@@ -51,6 +51,8 @@ pub const EVENT_CAPACITY: usize = 256;
 pub const MAX_MARKDOWN_BYTES: u64 = 5 * 1024 * 1024;
 
 const FILES_CSP: &str = "sandbox allow-scripts allow-popups";
+/// Added to the end of an HTML page in the viewer's own frame, so a live reload keeps its scroll position (PRD 8.4).
+const SCROLL_SCRIPT: &str = concat!("\n<script>\n", include_str!("frame_scroll.js"), "</script>\n");
 const SHELL_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: https:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; \
 frame-ancestors 'none'";
@@ -600,6 +602,16 @@ fn from_sandboxed_page(headers: &HeaderMap) -> bool {
     headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) == Some("null")
 }
 
+/// Whether a `/files/*` response gets [`SCROLL_SCRIPT`]: only an HTML page that the viewer itself loads in its
+/// frame. A page opened directly, in another site's frame or by a tool is served as it is on disk (PRD 12.4).
+fn wants_scroll_script(method: &Method, headers: &HeaderMap, content_type: &str) -> bool {
+    let is = |name: &str, value: &str| headers.get(name).is_some_and(|v| v.as_bytes() == value.as_bytes());
+    method == Method::GET
+        && content_type.starts_with("text/html")
+        && is("sec-fetch-dest", "iframe")
+        && is("sec-fetch-site", "same-origin")
+}
+
 async fn files(
     State(state): State<Arc<AppState>>,
     method: Method,
@@ -635,7 +647,7 @@ async fn files(
             return denied_status(&d).into_response();
         }
     };
-    let file = match tokio::fs::File::open(&resolved.path).await {
+    let mut file = match tokio::fs::File::open(&resolved.path).await {
         Ok(f) => f,
         Err(e) => return io_error(&e, &method, &uri),
     };
@@ -649,6 +661,21 @@ async fn files(
         .map(|e| content_type_for(&e))
         .unwrap_or("application/octet-stream");
 
+    let mut script = "";
+    if wants_scroll_script(&method, &headers, content_type) {
+        // A UTF-16 page (its byte order mark wins over the header) would show the ASCII script as text.
+        let mut start = Vec::new();
+        if let Err(e) = (&mut file).take(2).read_to_end(&mut start).await {
+            return io_error(&e, &method, &uri);
+        }
+        if let Err(e) = file.rewind().await {
+            return io_error(&e, &method, &uri);
+        }
+        if start != [0xFF, 0xFE] && start != [0xFE, 0xFF] {
+            script = SCROLL_SCRIPT;
+        }
+    }
+
     // Stream at most `meta.len()` bytes so Content-Length stays truthful if the file grows.
     let file = file.take(meta.len());
     let body = Body::from_stream(stream::unfold(file, |mut f| async move {
@@ -661,12 +688,13 @@ async fn files(
             }
             Err(e) => Some((Err(e), f)),
         }
-    }));
+    })
+    .chain(stream::iter((!script.is_empty()).then(|| Ok(Bytes::from_static(script.as_bytes()))))));
 
     let mut resp = Response::new(body);
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    if let Ok(len) = HeaderValue::from_str(&meta.len().to_string()) {
+    if let Ok(len) = HeaderValue::from_str(&(meta.len() + script.len() as u64).to_string()) {
         h.insert(header::CONTENT_LENGTH, len);
     }
     if let Ok(modified) = meta.modified() {
@@ -830,6 +858,27 @@ mod tests {
         let pending = state.pending_denials();
         assert_eq!(pending.len(), MAX_PENDING_DENIALS);
         assert_eq!(pending[0], "d/5.csv");
+    }
+
+    /// UT-63: the scroll script goes only into an HTML page that the viewer loads in its own frame.
+    #[test]
+    fn ut_63_scroll_script_only_for_the_viewers_frame() {
+        let html = content_type_for("html");
+        let h = |dest: &str, site: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("sec-fetch-dest", dest.parse().unwrap());
+            h.insert("sec-fetch-site", site.parse().unwrap());
+            h
+        };
+        let frame = h("iframe", "same-origin");
+        assert!(wants_scroll_script(&Method::GET, &frame, html));
+        assert!(!wants_scroll_script(&Method::HEAD, &frame, html));
+        assert!(!wants_scroll_script(&Method::GET, &frame, content_type_for("svg")));
+        assert!(!wants_scroll_script(&Method::GET, &h("document", "none"), html));
+        assert!(!wants_scroll_script(&Method::GET, &h("iframe", "cross-site"), html));
+        assert!(!wants_scroll_script(&Method::GET, &HeaderMap::new(), html));
+        assert!(SCROLL_SCRIPT.is_ascii());
+        assert_eq!(SCROLL_SCRIPT.matches("</script").count(), 1, "only its own end tag");
     }
 
     /// UT-35: only the exact `Origin: null` of a sandboxed page counts; no `Origin`, or any other, does not.

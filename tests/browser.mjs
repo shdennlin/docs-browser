@@ -2540,6 +2540,56 @@ checks['AC-143'] = async (cdp) => {
   } finally { await p.close(); }
 };
 
+// ---- AC-144: an HTML preview keeps its scroll position when it is reloaded (PRD 8.4). The frame has an opaque
+// origin, so the page itself reports and restores it, with a script the server adds for the viewer's frame only.
+checks['AC-144'] = async (cdp) => {
+  const rel = 'repo-demo/page.html';
+  const p = await openPage(cdp, null);
+  try {
+    await p.goto('/?file=' + rel); await p.ready();
+    const child = async (e) => { try { return await p.childEval(e); } catch (x) { return null; } }; // null while it reloads
+    const has = (mark) => waitFor(() => child(`document.readyState === 'complete' && document.body.textContent.includes('${mark}')`), 5000, 25);
+    const filled = () => waitFor(() => child("!!document.querySelector('#box p')"), 5000, 25);
+    const r = {};
+    await has('row 119');
+    await child('window.scrollTo(0, 3000); true'); await sleep(200);
+    const inner = "<!doctype html><style>html{scroll-behavior:smooth}body{margin:0}#box{height:300px;overflow:auto}</style><div><div id='box'></div></div>"
+      + "<script>window.got=[];addEventListener('message',function(e){got.push(1)});setTimeout(function(){document.getElementById('box').innerHTML='<p style=\"height:5000px\">late</p>'},400)</script>";
+    await withEdit(rel, (c) => c + '<p>MARK-A</p>', async () => {
+      r.shownA = !!(await has('MARK-A')); await sleep(300);
+      r.page = await child('Math.round(scrollY)');
+      // an asset change reloads it too
+      await child('window.__old = true; window.scrollTo(0, 2000); true'); await sleep(200);
+      await withEdit('docs/style.css', (c) => c + '\n/* live-144 */\n', async () => {
+        r.assetReload = !!(await waitFor(() => child("!window.__old && document.readyState === 'complete'"), 5000, 25)); await sleep(300);
+        r.asset = await child('Math.round(scrollY)');
+      });
+      await sleep(600);
+      // a page that scrolls inside an element and fills it late, saved by removing and writing the file
+      ops.write(fx(rel), inner); await filled(); await sleep(200);
+      await child("window.dispatchEvent(new WheelEvent('wheel')); document.getElementById('box').scrollTop = 1500; true"); // the reader scrolls: restoring ends await sleep(200);
+      ops.remove(fx(rel));
+      await waitFor(() => p.ev("document.getElementById('preview').textContent.includes('no longer exists')"), 5000, 25);
+      ops.write(fx(rel), inner + '<p>MARK-B</p>');
+      r.shownB = !!(await has('MARK-B')); await filled(); await sleep(300);
+      r.box = await child("Math.round(document.getElementById('box').scrollTop)");
+      r.scripts = await child('document.scripts.length'); r.pageMessages = await child('got.length');
+      // outside the viewer's frame the file is served as it is
+      const direct = await fetch(BASE + '/files/' + rel);
+      r.direct = (await direct.text()) === inner + '<p>MARK-B</p>';
+      // leaving the file and coming back starts at the top
+      await child("document.getElementById('box').scrollTop = 700; true"); await sleep(200);
+      await p.ev("document.querySelector('#tree a[data-path=\"README.md\"]').click(); true"); await sleep(500);
+      await p.ev('history.back(); true'); await filled(); await sleep(500);
+      r.again = await child("Math.round(document.getElementById('box').scrollTop)");
+    });
+    await sleep(1000); // the event of putting the file back must not reach the next check (AC-143 counts reloads)
+    const ok = r.shownA && r.page === 3000 && r.assetReload && r.asset === 2000 && r.shownB && r.box === 1500
+      && r.scripts === 1 && r.pageMessages === 0 && r.direct === true && r.again === 0;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); }
+};
+
 // ---- AC-139: the file tree marks each changed file with its git state (PRD 7.3, 11); a clean or ignored file has none.
 checks['AC-139'] = async (cdp) => {
   const p = await openPage(cdp, null);
