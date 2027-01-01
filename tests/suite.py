@@ -516,6 +516,87 @@ def ac_36(ctx):
     return status == 404 and "public" not in names, f"status={status} public_listed={'public' in names}"
 
 
+@ac("AC-149")
+def ac_149(ctx):
+    """--allow-frame lets pages of the named origins, and no others, frame the viewer."""
+    import http.server
+    import threading
+
+    named, other = "http://127.0.0.1:4121", "http://127.0.0.1:4122"
+    paths = ["/", "/api/tree", "/files/docs/style.css"]
+
+    def headers(port):
+        return [{k: v for k, v in get(port, p)[1].items() if k != "date"} for p in paths]
+
+    def split(h):
+        rest, _, who = h["content-security-policy"].partition("frame-ancestors")
+        return who.strip(), {**h, "content-security-policy": rest}
+
+    exits = []
+    for bad in ["*", "http://127.0.0.1:*", "http://a/", "http://a;x"]:
+        pr = Proc(ctx, [FIXTURE_SITE, "--port", "0", "--allow-frame", bad])
+        try:
+            exits.append(pr.proc.wait(timeout=5))
+        finally:
+            pr.stop()
+
+    plain = Proc(ctx, [FIXTURE_SITE, "--port", "0"])
+    try:
+        plain.wait_for_stderr("Serving")
+        before = headers(_port_of(plain))
+    finally:
+        plain.stop()
+
+    chrome = ctx.get("chrome") or os.environ.get("CHROME_BIN") or CHROME_DEFAULT
+    if not os.path.exists(chrome):
+        raise Skip(f"Chrome not found at {chrome}")
+    shown = {}
+    for origin in (named, other):
+        pr = Proc(ctx, [FIXTURE_SITE, "--port", "0", "-v", "--allow-frame", named, "--allow-frame", "https://board.example.com"])
+        profile = tempfile.mkdtemp(prefix="docs-browser-chrome-")
+        try:
+            pr.wait_for_stderr("Serving")
+            port = _port_of(pr)
+
+            class Page(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.end_headers()
+                    self.wfile.write(f'<iframe src="http://127.0.0.1:{port}/"></iframe>'.encode())
+
+                def log_message(self, *args):
+                    pass
+
+            web = http.server.ThreadingHTTPServer(("127.0.0.1", int(origin.rsplit(":", 1)[1])), Page)
+            threading.Thread(target=web.serve_forever, daemon=True).start()
+            try:
+                browser = subprocess.Popen([chrome, "--headless=new", "--no-first-run", "--remote-debugging-port=0", f"--user-data-dir={profile}", origin],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    # A refused frame asks for the page itself and for nothing the page needs.
+                    asked = pr.wait_for_stderr("GET / 200", timeout=15)
+                    shown[origin] = (asked, pr.wait_for_stderr("GET /api/tree 200", timeout=4))
+                finally:
+                    browser.terminate()
+                    browser.wait(timeout=10)
+            finally:
+                web.shutdown()
+                web.server_close()
+            after = headers(port)
+            cross = get(port, "/api/tree", headers={"Origin": named})[0]
+        finally:
+            pr.stop()
+            shutil.rmtree(profile, ignore_errors=True)
+
+    who_before, rest_before = split(before[0])
+    who_after, rest_after = split(after[0])
+    ok = (who_before == "'none'" and who_after == f"{named} https://board.example.com" and rest_before == rest_after
+          and before[1:] == after[1:] and shown == {named: (True, True), other: (True, False)}
+          and cross == 403 and exits == [2, 2, 2, 2])
+    return ok, f"before={who_before} after={who_after!r} (asked, shown)={shown} cross={cross} exits={exits}"
+
+
 # ---------------------------------------------------------------- M3
 CHROME_DEFAULT = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 BROWSER_IDS = ["AC-03b", "AC-04", "AC-05", "AC-06", "AC-07b", "AC-09", "AC-10", "AC-12b",

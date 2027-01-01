@@ -47,6 +47,9 @@ dbr [OPTIONS] [DIRECTORY]
   --ignore <NAME>    hide every file or folder with this exact name, at any depth (repeatable; adds to the built-in list: .git, node_modules, dist, build, .cache)
   --all-worktrees    also list the git worktrees of the repository, of every repository inside the folder and of the
                      repositories inside those worktrees, under @worktrees/ (found once at startup)
+  --allow-frame <ORIGIN>
+                     let pages of this origin, such as http://127.0.0.1:8080, show the viewer in a frame (repeatable;
+                     none may by default)
   -v, --verbose      log every request to stderr
   -h, --help         print help
   -V, --version      print the version
@@ -79,6 +82,8 @@ The server is read-only and meant for one person on one machine.
 - It binds to `127.0.0.1` by default. `--host 0.0.0.0` works but prints a warning: every visible file is then
   readable by your network, and the `Host` check is off (the `Origin` check stays on). With `--all-worktrees`
   that includes the files of every listed worktree.
+- No other page can show the viewer in a frame, so none can trick you into clicking in it. `--allow-frame` makes an
+  exception for the origins you name; that page still cannot read what the frame shows.
 - Every request path is resolved against the canonical root. `..`, absolute paths, symlinks that leave the
   folder, and case variants such as `Node_Modules` are refused with a plain 404.
 - `.git`, `node_modules`, `dist`, `build` and `.cache` are never served. Dot-prefixed files are hidden unless

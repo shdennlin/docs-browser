@@ -44,6 +44,10 @@ struct Cli {
     /// of the repositories inside those worktrees (found once at startup, shown under @worktrees/)
     #[arg(long)]
     all_worktrees: bool,
+    /// Let pages of this origin, such as http://127.0.0.1:8080, show the viewer in a frame (repeatable; none may
+    /// by default)
+    #[arg(long = "allow-frame", value_name = "ORIGIN", value_parser = docs_browser::server::parse_frame_origin)]
+    allow_frame: Vec<String>,
     /// Log every request to stderr
     #[arg(long, short = 'v')]
     verbose: bool,
@@ -197,6 +201,7 @@ async fn run() -> Result<(), Failure> {
     }
 
     let state = AppState::new(resolver, local);
+    state.allow_frames(&cli.allow_frame);
     state.verbose.store(cli.verbose, std::sync::atomic::Ordering::Relaxed);
     docs_browser::elog!("Serving {} at http://{}", shown(&root), local);
     for note in &worktree_notes {

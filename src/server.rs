@@ -60,7 +60,27 @@ const SCROLL_SCRIPT: &str = concat!(
 );
 const SHELL_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: https:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; \
-frame-ancestors 'none'";
+frame-ancestors";
+
+/// The app-shell CSP. No page may frame the viewer, except one from an origin of `--allow-frame` (PRD 12.5).
+fn shell_csp(frame_origins: &[String]) -> HeaderValue {
+    let who = if frame_origins.is_empty() { "'none'".to_string() } else { frame_origins.join(" ") };
+    HeaderValue::from_str(&format!("{SHELL_CSP} {who}")).expect("origins are checked by parse_frame_origin")
+}
+
+/// One `--allow-frame` origin: a scheme, a host and an optional port. Nothing else gets into the CSP, so neither a
+/// wildcard nor a further directive can.
+pub fn parse_frame_origin(value: &str) -> Result<String, String> {
+    let wrong = || "must be an origin such as http://127.0.0.1:8080, without a path or a wildcard".to_string();
+    let rest = value.strip_prefix("http://").or_else(|| value.strip_prefix("https://")).ok_or_else(wrong)?;
+    let (host, port) = match rest.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (rest, None),
+    };
+    let host_ok = !host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    let port_ok = port.is_none_or(|p| p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n > 0));
+    if host_ok && port_ok { Ok(value.to_string()) } else { Err(wrong()) }
+}
 
 #[derive(RustEmbed)]
 #[folder = "frontend/"]
@@ -85,6 +105,8 @@ pub struct AppState {
     pub verbose: AtomicBool,
     /// Allowed `Host` header values (lower case) when bound to a loopback address; `None` otherwise.
     allowed_hosts: Option<Vec<String>>,
+    /// Sent with the app shell; names the origins of `--allow-frame` (PRD 12.5).
+    shell_csp: RwLock<HeaderValue>,
     /// Data files (canonical paths relative to the root) the user allowed for `/files/*`. In memory only,
     /// so it is empty again after a restart (PRD 7.4).
     allowed_data: RwLock<HashSet<String>>,
@@ -118,9 +140,15 @@ impl AppState {
             shutdown: watch::channel(false).0,
             verbose: AtomicBool::new(false),
             allowed_hosts,
+            shell_csp: RwLock::new(shell_csp(&[])),
             allowed_data: RwLock::new(HashSet::new()),
             denied_data: RwLock::new(Vec::new()),
         })
+    }
+
+    /// Lets pages of these origins (checked by [`parse_frame_origin`]) show the viewer in a frame.
+    pub fn allow_frames(&self, origins: &[String]) {
+        *self.shell_csp.write().expect("csp lock") = shell_csp(origins);
     }
 
     /// The resolver now in force: a snapshot, so one request sees one set of roots.
@@ -285,7 +313,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .fallback(fallback)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         // Outermost: every response, including the guard's 403, carries the security headers.
-        .layer(middleware::from_fn(stamp_headers))
+        .layer(middleware::from_fn_with_state(state.clone(), stamp_headers))
         // Outermost of all, so rejected requests are logged too.
         .layer(middleware::from_fn_with_state(state.clone(), request_log))
         .with_state(state)
@@ -380,7 +408,7 @@ async fn guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> 
 
 // ------------------------------------------------------------------ headers (PRD 11 "Headers")
 
-async fn stamp_headers(req: Request, next: Next) -> Response {
+async fn stamp_headers(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
@@ -399,7 +427,7 @@ async fn stamp_headers(req: Request, next: Next) -> Response {
     } else {
         h.insert(
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(SHELL_CSP),
+            state.shell_csp.read().expect("csp lock").clone(),
         );
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
         h.insert(header::X_CONTENT_TYPE_OPTIONS, nosniff);
@@ -863,6 +891,27 @@ mod tests {
         let pending = state.pending_denials();
         assert_eq!(pending.len(), MAX_PENDING_DENIALS);
         assert_eq!(pending[0], "d/5.csv");
+    }
+
+    /// UT-65: the viewer is framed by nobody unless an origin is named, and only an exact origin can be.
+    #[test]
+    fn ut_65_only_named_origins_may_frame_the_viewer() {
+        let csp = |origins: &[&str]| {
+            let origins: Vec<String> = origins.iter().map(|o| parse_frame_origin(o).unwrap()).collect();
+            shell_csp(&origins).to_str().unwrap().to_string()
+        };
+        assert!(csp(&[]).ends_with("; frame-ancestors 'none'"));
+        let two = csp(&["http://127.0.0.1:31416", "https://board.example.com"]);
+        assert!(two.ends_with("; frame-ancestors http://127.0.0.1:31416 https://board.example.com"));
+        assert_eq!(two.split(" frame-ancestors").next(), csp(&[]).split(" frame-ancestors").next());
+
+        for bad in [
+            "", "*", "http://", "http://*", "http://*.example.com", "http://127.0.0.1:*", "http://127.0.0.1:0",
+            "http://127.0.0.1:99999", "http://127.0.0.1:", "http://127.0.0.1/", "http://a b", "http://a;script-src *",
+            "http://a,b", "http://a'", "http://u@a", "file://a", "127.0.0.1:80", "'self'", "http://a\nb",
+        ] {
+            assert!(parse_frame_origin(bad).is_err(), "{bad:?} must be refused");
+        }
     }
 
     /// UT-63: the scroll script goes only into an HTML page that the viewer loads in its own frame.
