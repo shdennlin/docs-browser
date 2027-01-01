@@ -1736,6 +1736,7 @@
     if (opts && opts.newTab && !state.tabs.some(function (t) { return t.path === path; })) {
       state.tabs.push({ path: path, scroll: 0 });
     }
+    if (framed && !(opts && opts.newTab)) setSideHidden(true, false);
     history.pushState({}, '', L.buildUrl(path, hash));
     return showFile(path, hash || '');
   }
@@ -2155,9 +2156,12 @@
     sideToggle.setAttribute('aria-expanded', String(!on));
     if (save) { try { localStorage.setItem(SIDE_HIDDEN_KEY, on ? '1' : '0'); } catch (e) { /* storage may be off */ } }
   }
-  function toggleSide() { setSideHidden(!document.body.classList.contains('side-hidden'), true); }
+  // In a frame of another page (--allow-frame) the list is only for choosing: it goes when a file opens, and
+  // that is not the person's setting for the viewer on its own.
+  var framed = window.parent !== window;
+  function toggleSide() { setSideHidden(!document.body.classList.contains('side-hidden'), !framed); }
   sideToggle.addEventListener('click', toggleSide);
-  try { setSideHidden(localStorage.getItem(SIDE_HIDDEN_KEY) === '1', false); } catch (e) { /* storage may be off */ }
+  try { setSideHidden(!framed && localStorage.getItem(SIDE_HIDDEN_KEY) === '1', false); } catch (e) { /* storage may be off */ }
 
   // ------------------------------------------------------------ outline (PRD 7.4)
   var OUTLINE_KEY = 'docs-browser.outlinePinned';
@@ -2652,6 +2656,13 @@
     e.preventDefault();
   }
 
+  // In a frame, an Escape with nothing left to close is for the page around it, which cannot hear it (PRD 7.5).
+  // Looked at before any other listener: one of them may just have closed what the key was for.
+  var escapeIsFree = false;
+  window.addEventListener('keydown', function (e) {
+    escapeIsFree = e.key === 'Escape' && !e.isComposing && framed && diagramEl.hidden && shortcutsEl.hidden && settingsEl.hidden
+      && copyMenu.hidden && findEl.hidden && !quickOpen();
+  }, true);
   document.addEventListener('keydown', function (e) {
     if (!diagramEl.hidden) {
       var dk = e.key;
@@ -2689,7 +2700,7 @@
       case 'p': openQuick(); break; // as Cmd/Ctrl K, which some browsers keep for themselves
       case 'b': toggleSide(); break;
       case 'f': openFind(); break; // Cmd/Ctrl F stays the browser's own
-      case 'Escape': if (findEl.hidden) return; closeFind(); break;
+      case 'Escape': if (!findEl.hidden) closeFind(); else if (escapeIsFree) window.top.postMessage({ type: 'docs-browser-escape' }, '*'); else return; break;
       case 'o': setPinned(!outlineWrap.classList.contains('pinned'), true); break;
       case 'd': switchTheme(effectiveDark() ? 'light' : 'dark', true); break;
       case 'c': if (state.current) copyChosen('name'); break;
@@ -2728,6 +2739,7 @@
     // A file named in the address (a file argument, a link) wins; a bare address reopens the file that
     // was active last time in this root.
     if (!file && stored.active) { file = stored.active; hash = ''; history.replaceState({}, '', L.buildUrl(file, '')); }
+    if (framed && file) setSideHidden(true, false);
     await showFile(file, hash);
   })();
 })();

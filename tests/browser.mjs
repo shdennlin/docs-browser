@@ -5,6 +5,7 @@
 // Prints one JSON array of {id, ok, note} on stdout. Chrome runs headless with a throw-away profile.
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -2773,6 +2774,48 @@ checks['AC-145'] = async (cdp) => {
   const all = Object.keys(KEEP_PLACE);
   for (let i = 0; i < all.length; i += 4) await keepPlaceRun(cdp, all.slice(i, i + 4), bad);
   return [missing.length === 0 && bad.length === 0, JSON.stringify({ types: all, missing, bad })];
+};
+
+// ---- AC-150: in a frame the file list goes when a file opens (PRD 7.3); the choice for the viewer alone stays.
+checks['AC-150'] = async (cdp) => {
+  if (!BIN) return [false, 'needs --bin'];
+  const port = 4123, proc = spawn(BIN, [ROOT, '--port', String(port), '--no-open', '--allow-frame', 'http://127.0.0.1:4124'], { stdio: 'ignore' });
+  let file = '';
+  const web = createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(`<script>heard = 0; addEventListener('message', (e) => { if (e.origin === 'http://127.0.0.1:${port}' && e.data.type === 'docs-browser-escape') heard++; })</script><iframe style="width:1100px;height:700px" src="http://127.0.0.1:${port}/${file}"></iframe>`); }).listen(4124, '127.0.0.1');
+  const p = await openPage(cdp, null);
+  try {
+    await waitFor(() => fetch(`http://127.0.0.1:${port}/`).then(() => true).catch(() => null), 5000, 50);
+    const child = (e) => p.childEval(e).catch(() => null);
+    const load = async (base, at) => { await p.ev(`location.href = ${JSON.stringify(base + at)}; true`); await sleep(300); };
+    const ready = () => waitFor(() => child("document.body && document.body.dataset.state === 'ready'"), 5000, 50);
+    const state = () => child("[document.getElementById('sidebar').getBoundingClientRect().width > 0, decodeURIComponent(location.search), localStorage.getItem('docs-browser.sidebarHidden')].join()");
+    const click = async (sel, more = '') => { await child(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0${more} })); true`); await sleep(300); };
+    const row = '#sidebar a[data-path="README.md"]';
+    const r = {};
+    await load('http://127.0.0.1:4124', '/'); await ready(); r.start = await state();
+    await click(row, ', metaKey: true'); r.newTab = await state();
+    await click(row); r.opened = await state();
+    await click('#sidebar-toggle'); r.back = await state();
+    file = '?file=docs/outline.md';
+    await load('http://127.0.0.1:4124', '/x'); await ready(); r.named = await state();
+    // Escape: first for what is open in the viewer, then for the page around it.
+    const press = async (key, code, vk, text) => { await p.key(key, code, vk, 0, text); await sleep(250); return p.ev('heard'); };
+    const esc = () => press('Escape', 'Escape', 27);
+    await p.mouse('mousePressed', 700, 400); await p.mouse('mouseReleased', 700, 400);
+    await press('p', 'KeyP', 80, 'p'); r.escQuick = await esc();
+    await press('f', 'KeyF', 70, 'f'); r.escFind = await esc();
+    await child("document.getElementById('settings-open').click(); true"); r.escSettings = await esc();
+    r.escFree = await esc();
+    file = '?file=docs/flow.html';
+    await load('http://127.0.0.1:4124', '/y'); await ready(); await sleep(500);
+    await p.mouse('mousePressed', 700, 400); await p.mouse('mouseReleased', 700, 400); r.escHtml = await esc();
+    await load(`http://127.0.0.1:${port}`, '/?file=docs/outline.md'); await p.ready();
+    r.alone = await p.ev("document.getElementById('sidebar').getBoundingClientRect().width > 0");
+    const ok = r.start === 'true,,' && r.newTab === 'true,?file=README.md,' && r.opened === 'false,?file=README.md,' && r.back === 'true,?file=README.md,'
+      && r.named === 'false,?file=docs/outline.md,' && r.alone === true
+      && r.escQuick === 0 && r.escFind === 0 && r.escSettings === 0 && r.escFree === 1 && r.escHtml === 1;
+    return [ok, JSON.stringify(r)];
+  } finally { await p.close(); web.close(); web.closeAllConnections(); proc.kill('SIGINT'); }
 };
 
 // ---- AC-147: the file list can be hidden and shown again (PRD 7.3): the button, `b`, `/`, inside an HTML preview too.
